@@ -1,0 +1,567 @@
+---
+title: 'Edge detectors reference'
+description: 'Complete API reference for every public function in the edge_detectors module.'
+keywords: ['sobel', 'prewitt', 'laplacian', 'canny', 'hough', 'edge detection', 'reference']
+---
+
+All edge detectors expect a greyscale `float32` NumPy array with values in `[0, 1]`, pre-processed by [`read_greyscale`](/reference/utils#read_greyscale) and denoised by [`remove_noise`](/reference/utils#remove_noise).
+
+```python
+from edge_detectors import sobel, prewitt, laplacian, canny, hough, hough_lines
+```
+
+---
+
+## `sobel`
+
+```python
+sobel(image, threshold=90)
+```
+
+Manual Sobel edge detection using weighted 3×3 kernels. The central weight of `2` provides smoothing, making Sobel less noise-sensitive than Prewitt.
+
+<Accordion title="Algorithm details">
+
+**Step 1 — Define kernels**
+
+```python
+kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+ky = np.array([[ 1,  2,  1], [ 0,  0,  0], [-1, -2, -1]], dtype=np.float32)
+```
+
+- `Kx` detects vertical edges (left-to-right intensity changes)
+- `Ky` detects horizontal edges (top-to-bottom intensity changes)
+
+**Step 2 — Convolve**
+
+```python
+gx = ndimage.convolve(image, kx, mode="reflect")
+gy = ndimage.convolve(image, ky, mode="reflect")
+```
+
+`scipy.ndimage.convolve` is called in `reflect` mode so pixels beyond image borders are reflected inward rather than padded with zeros.
+
+**Step 3 — Gradient magnitude**
+
+```python
+strength_map = np.sqrt((gx * gx) + (gy * gy))
+gradient_magnitude = minmax_normalisation(strength_map)
+```
+
+Formula: `|∇I| = sqrt(Gx² + Gy²)`, then min-max normalised to `[0, 1]`.
+
+**Step 4 — Binary edge map**
+
+```python
+edge_map = threshold_percentile(gradient_magnitude, percentile=threshold)
+```
+
+Keeps the top `(100 - threshold)%` of gradient magnitudes as edge pixels.
+
+</Accordion>
+
+### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Greyscale `float32` array scaled to `[0, 1]`, shape `(H, W)`. Pre-process with `read_greyscale` and `remove_noise` before passing.
+</ParamField>
+
+<ParamField path="threshold" type="int" default="90">
+  Percentile threshold for the binary edge map. A value of `90` keeps the strongest 10% of gradient magnitudes as edges.
+</ParamField>
+
+### Returns
+
+<ResponseField name="gradient_magnitude" type="np.ndarray">
+  Min-max normalised gradient magnitude. `float32`, values in `[0, 1]`, shape `(H, W)`. Suitable for greyscale visualisation of edge strength.
+</ResponseField>
+
+<ResponseField name="edge_map" type="np.ndarray">
+  Binary edge map. `uint8`, values `0` or `1`, shape `(H, W)`. Pixels at or above the percentile threshold are set to `1`.
+</ResponseField>
+
+### Usage
+
+```python
+import numpy as np
+from utils import read_greyscale, remove_noise
+from edge_detectors import sobel
+
+image = read_greyscale("dataset/cells/image.bmp")
+denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+gradient_magnitude, edge_map = sobel(denoised, threshold=90)
+
+# tune threshold from sweep results
+gradient_magnitude, edge_map = sobel(denoised, threshold=85)
+```
+
+---
+
+## `prewitt`
+
+```python
+prewitt(image, threshold=90)
+```
+
+Manual Prewitt edge detection using uniform-weight 3×3 kernels. Unlike Sobel, there is no central weighting, making Prewitt more noise-sensitive.
+
+<Accordion title="Algorithm details">
+
+**Step 1 — Define kernels**
+
+```python
+kx = np.array([[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]], dtype=np.float32)
+ky = np.array([[ 1,  1,  1], [ 0,  0,  0], [-1, -1, -1]], dtype=np.float32)
+```
+
+All non-zero weights are `±1` — no smoothing bias.
+
+**Step 2 — Convolve**
+
+```python
+gx = ndimage.convolve(image, kx, mode="reflect")
+gy = ndimage.convolve(image, ky, mode="reflect")
+```
+
+**Step 3 — Gradient magnitude**
+
+```python
+strength_map = np.sqrt((gx * gx) + (gy * gy))
+gradient_magnitude = minmax_normalisation(strength_map)
+```
+
+**Step 4 — Binary edge map**
+
+```python
+edges = threshold_percentile(gradient_magnitude, percentile=threshold)
+```
+
+</Accordion>
+
+<Note>
+  Prewitt uses uniform weights, producing less smoothing and higher noise sensitivity compared to Sobel. Consider using a smaller `ksize` in `remove_noise` or a higher `threshold` if results are noisy.
+</Note>
+
+### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Greyscale `float32` array scaled to `[0, 1]`, shape `(H, W)`.
+</ParamField>
+
+<ParamField path="threshold" type="int" default="90">
+  Percentile threshold for the binary edge map.
+</ParamField>
+
+### Returns
+
+<ResponseField name="gradient_magnitude" type="np.ndarray">
+  Min-max normalised gradient magnitude. `float32`, values in `[0, 1]`, shape `(H, W)`.
+</ResponseField>
+
+<ResponseField name="edge_map" type="np.ndarray">
+  Binary edge map. `uint8`, values `0` or `1`, shape `(H, W)`.
+</ResponseField>
+
+### Usage
+
+```python
+from utils import read_greyscale, remove_noise
+from edge_detectors import prewitt
+
+image = read_greyscale("dataset/cells/image.bmp")
+denoised = remove_noise(image, method="median", ksize=5)
+
+gradient_magnitude, edge_map = prewitt(denoised, threshold=90)
+```
+
+---
+
+## `laplacian`
+
+```python
+laplacian(image, threshold=90)
+```
+
+Manual Laplacian edge detection using an 8-neighbour 3×3 kernel. Computes the second-order derivative, which captures diagonal edges unlike Sobel and Prewitt. Because a single kernel is used, Laplacian is more noise-sensitive than first-order detectors.
+
+<Accordion title="Algorithm details">
+
+**Step 1 — Define kernel**
+
+```python
+k = np.array([[1,  1,  1], [1, -8,  1], [1,  1,  1]], dtype=np.float32)
+```
+
+Formula: `∇²I ≈ Σ(neighbours) − 8 · I(centre)` for an 8-neighbour kernel.
+
+**Step 2 — Convolve**
+
+```python
+laplacian_gradient = ndimage.convolve(image, k, mode="reflect")
+```
+
+**Step 3 — Absolute value and normalise**
+
+```python
+absolute_laplacian = np.abs(laplacian_gradient)
+normalised_laplacian = minmax_normalisation(absolute_laplacian)
+```
+
+The Laplacian response can be positive or negative depending on the direction of the intensity change. Taking the absolute value ensures edge strength is always positive.
+
+**Step 4 — Binary edge map**
+
+```python
+edges = threshold_percentile(normalised_laplacian, percentile=threshold)
+```
+
+</Accordion>
+
+<Note>
+  Smoothing is applied externally by `remove_noise` before calling `laplacian`, preserving a fair comparison with other detectors. This is equivalent to the conventional Laplacian of Gaussian (LoG) approach.
+</Note>
+
+### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Greyscale `float32` array scaled to `[0, 1]`, shape `(H, W)`.
+</ParamField>
+
+<ParamField path="threshold" type="int" default="90">
+  Percentile threshold for the binary edge map. The default of `90` was chosen to keep comparisons fair across detectors. A value of `95` would keep fewer but stronger edges, which may suit noisy input.
+</ParamField>
+
+### Returns
+
+<ResponseField name="gradient_magnitude" type="np.ndarray">
+  Min-max normalised absolute Laplacian response. `float32`, values in `[0, 1]`, shape `(H, W)`.
+</ResponseField>
+
+<ResponseField name="edge_map" type="np.ndarray">
+  Binary edge map. `uint8`, values `0` or `1`, shape `(H, W)`.
+</ResponseField>
+
+### Usage
+
+```python
+from utils import read_greyscale, remove_noise
+from edge_detectors import laplacian
+
+image = read_greyscale("dataset/cells/image.bmp")
+denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+gradient_magnitude, edge_map = laplacian(denoised, threshold=90)
+```
+
+---
+
+## `canny`
+
+```python
+canny(image, threshold=90, low_ratio=0.6, return_thresholds=False)
+```
+
+Manual Canny edge detection. Extends Sobel gradients with non-maximum suppression (NMS), double thresholding, and hysteresis to produce thin, connected, noise-resistant edge contours.
+
+<Accordion title="Algorithm details — pipeline stages">
+
+**Stage 1 — Sobel gradients**
+
+The same 3×3 Sobel kernels used in `sobel()` compute `Gx` and `Gy`.
+
+```python
+kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+ky = np.array([[ 1,  2,  1], [ 0,  0,  0], [-1, -2, -1]], dtype=np.float32)
+```
+
+Magnitude and direction are derived as:
+
+```python
+magnitude = np.sqrt((gx * gx) + (gy * gy))
+direction = np.rad2deg(np.arctan2(gy, gx)).astype(np.float32)
+```
+
+**Stage 2 — Non-Maximum Suppression (NMS)**
+
+Each pixel is compared against its two neighbours along the gradient direction. Orientation is binned into four directions:
+
+| Bin | Angle range | Neighbours compared |
+|-----|-------------|---------------------|
+| 0° (horizontal) | `[-22.5°, 22.5°]`, `[157.5°, 180°]`, `[-180°, -157.5°]` | East, West |
+| 45° (diagonal) | `[22.5°, 67.5°]`, `[-157.5°, -112.5°]` | NE, SW |
+| 90° (vertical) | `[67.5°, 112.5°]`, `[-112.5°, -67.5°]` | North, South |
+| 135° (diagonal) | `[112.5°, 157.5°]`, `[-67.5°, -22.5°]` | NW, SE |
+
+Pixels that are not local maxima are suppressed to `0`, producing one-pixel-wide edge contours.
+
+**Stage 3 — Double thresholding**
+
+```python
+high_threshold = np.percentile(suppressed, threshold)
+low_threshold  = low_ratio * high_threshold
+```
+
+- Pixels `≥ high_threshold` → definite edge
+- Pixels `≥ low_threshold` and `< high_threshold` → potential edge
+- Pixels `< low_threshold` → discarded
+
+**Stage 4 — Hysteresis**
+
+Starting from definite edge pixels, iterative binary dilation expands into 8-connected weak edge pixels until no more growth occurs. Isolated weak responses that never connect to a strong edge are discarded.
+
+</Accordion>
+
+### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Greyscale `float32` array scaled to `[0, 1]`, shape `(H, W)`. Pre-smoothed with Gaussian or median filter via `remove_noise`.
+</ParamField>
+
+<ParamField path="threshold" type="int" default="90">
+  Percentile of the NMS-suppressed magnitude used as the high threshold. A value of `90` sets the high threshold at the 90th percentile of the suppressed responses.
+</ParamField>
+
+<ParamField path="low_ratio" type="float" default="0.6">
+  Fraction of the high threshold used for the low threshold: `low_threshold = low_ratio × high_threshold`. A ratio of `0.4`–`0.6` is a common practical choice that balances preserving weak connected edges against noise inclusion.
+</ParamField>
+
+<ParamField path="return_thresholds" type="boolean" default="false">
+  When `True`, the function also returns the computed absolute threshold values. Useful for reporting or the parameter sweep in `tuning_utils`.
+</ParamField>
+
+### Returns
+
+<Tabs>
+  <Tab title="return_thresholds=False (default)">
+    <ResponseField name="suppressed_magnitude" type="np.ndarray">
+      NMS-thinned gradient magnitude. `float32`, shape `(H, W)`. Suitable for greyscale visualisation.
+    </ResponseField>
+    <ResponseField name="edge_map" type="np.ndarray">
+      Final binary edge map after hysteresis. `uint8`, values `0` or `1`, shape `(H, W)`.
+    </ResponseField>
+  </Tab>
+  <Tab title="return_thresholds=True">
+    <ResponseField name="suppressed_magnitude" type="np.ndarray">
+      NMS-thinned gradient magnitude. `float32`, shape `(H, W)`.
+    </ResponseField>
+    <ResponseField name="edge_map" type="np.ndarray">
+      Final binary edge map after hysteresis. `uint8`, values `0` or `1`, shape `(H, W)`.
+    </ResponseField>
+    <ResponseField name="high_threshold" type="float">
+      Absolute high threshold value computed from the percentile of the suppressed magnitude.
+    </ResponseField>
+    <ResponseField name="low_threshold" type="float">
+      Absolute low threshold value: `low_ratio × high_threshold`.
+    </ResponseField>
+  </Tab>
+</Tabs>
+
+### Usage
+
+```python
+from utils import read_greyscale, remove_noise
+from edge_detectors import canny
+
+image = read_greyscale("dataset/cells/image.bmp")
+denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+# default call
+suppressed, edge_map = canny(denoised, threshold=90, low_ratio=0.6)
+
+# retrieve actual threshold values for reporting
+suppressed, edge_map, high_t, low_t = canny(
+    denoised,
+    threshold=90,
+    low_ratio=0.6,
+    return_thresholds=True
+)
+print(f"High threshold: {high_t:.4f}, Low threshold: {low_t:.4f}")
+
+# tuned call using best parameters from parameter_sweep
+suppressed, edge_map = canny(denoised, threshold=85, low_ratio=0.4)
+```
+
+<Tip>
+  Use `parameter_sweep` from `utils.tuning_utils` to find the best `(threshold, low_ratio)` pair for your image rather than guessing.
+</Tip>
+
+---
+
+## `hough`
+
+```python
+hough(edge_map, theta_step=1.0, rho_step=1.0, vote_threshold_ratio=0.4, nms_window=5, max_lines=20)
+```
+
+Standard straight-line Hough Transform. Votes in the `(rho, theta)` polar parameter space over every edge point, then finds peaks via thresholding and NMS.
+
+<Accordion title="Algorithm details">
+
+**Parameter space**
+
+Lines are represented in polar form: `rho = x·cos(θ) + y·sin(θ)`, avoiding the undefined slope of vertical lines.
+
+- `theta` is sampled from `−90°` to `+89°` in `theta_step` steps, then converted to radians.
+- `rho` is sampled from `−diagonal` to `+diagonal` in `rho_step` pixel steps, where `diagonal = ceil(hypot(H, W))`.
+
+**Voting**
+
+For every edge point `(y, x)`, rho is computed across all sampled theta values and the accumulator cell at `(rho_index, theta_index)` is incremented:
+
+```python
+rho_values = x * cos_t + y * sin_t
+rho_indices = np.round((rho_values + diagonal) / rho_step).astype(np.int32)
+accumulator[rho_indices, np.arange(len(thetas))] += 1
+```
+
+**Peak detection**
+
+Threshold: `min_votes = max(1, ceil(vote_threshold_ratio × max_vote))`
+
+NMS uses `scipy.ndimage.maximum_filter` with a `(nms_window, nms_window)` footprint. Any even `nms_window` is automatically incremented by `1` to keep a well-defined centre.
+
+**Line extraction**
+
+Retained peaks are sorted by vote count descending and the top `max_lines` are returned.
+
+</Accordion>
+
+### Parameters
+
+<ParamField path="edge_map" type="np.ndarray" required>
+  Binary edge map, typically produced by `canny()`. `uint8` or boolean, shape `(H, W)`. Non-zero pixels are treated as edge points that cast votes.
+</ParamField>
+
+<ParamField path="theta_step" type="float" default="1.0">
+  Angular resolution in degrees. Smaller values produce a finer parameter space at the cost of more computation.
+</ParamField>
+
+<ParamField path="rho_step" type="float" default="1.0">
+  Radial resolution in pixels. Smaller values produce finer rho sampling.
+</ParamField>
+
+<ParamField path="vote_threshold_ratio" type="float" default="0.4">
+  Fraction of the maximum vote count used to threshold peaks. `0.4` keeps peaks with at least 40% of the votes held by the strongest peak.
+</ParamField>
+
+<ParamField path="nms_window" type="int" default="5">
+  Size of the local-maximum window in Hough space. Must be odd; even values are automatically incremented to the next odd number.
+</ParamField>
+
+<ParamField path="max_lines" type="int" default="20">
+  Maximum number of lines to return, sorted by vote count descending.
+</ParamField>
+
+### Returns
+
+<ResponseField name="accumulator" type="np.ndarray">
+  Vote accumulator array. Shape `(len(rhos), len(thetas))`, dtype `uint64`. Each cell holds the number of edge points that voted for the corresponding `(rho, theta)` line.
+</ResponseField>
+
+<ResponseField name="rhos" type="np.ndarray">
+  Sampled rho values. `float32`, shape `(len(rhos),)`, range `[−diagonal, +diagonal]`.
+</ResponseField>
+
+<ResponseField name="thetas" type="np.ndarray">
+  Sampled theta values in radians. `float32`, shape `(len(thetas),)`, range `[−π/2, +π/2)`.
+</ResponseField>
+
+<ResponseField name="lines" type="List[Dict]">
+  Detected lines sorted by votes descending, up to `max_lines` entries.
+
+  <Expandable title="Dict keys per line">
+    <ResponseField name="rho" type="float">
+      Radial distance of the line from the origin, in pixels.
+    </ResponseField>
+    <ResponseField name="theta" type="float">
+      Inclination of the line's normal in radians.
+    </ResponseField>
+    <ResponseField name="theta_deg" type="float">
+      Inclination in degrees (same value as `theta`, in the range `[−90, +89]`).
+    </ResponseField>
+    <ResponseField name="votes" type="int">
+      Number of edge points that voted for this line.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Usage
+
+```python
+from utils import read_greyscale, remove_noise
+from edge_detectors import canny, hough
+
+image = read_greyscale("dataset/UoBDImage.jpg")
+denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+# produce an edge map from Canny first
+_, edge_map = canny(denoised, threshold=90, low_ratio=0.6)
+
+# run Hough Transform
+accumulator, rhos, thetas, lines = hough(
+    edge_map,
+    theta_step=1.0,
+    rho_step=1.0,
+    vote_threshold_ratio=0.4,
+    nms_window=5,
+    max_lines=20
+)
+
+print(f"Detected {len(lines)} lines")
+for line in lines[:5]:
+    print(f"  rho={line['rho']:.1f}  theta={line['theta_deg']:.1f}°  votes={line['votes']}")
+```
+
+---
+
+## `hough_lines`
+
+```python
+hough_lines(image, lines, line_colour=(255, 0, 0), thickness=2)
+```
+
+Draws the lines returned by `hough()` onto a greyscale image, producing an RGB overlay.
+
+### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Source greyscale image. `float32`, values in `[0, 1]`, shape `(H, W)`. The image is converted to `uint8` RGB internally before lines are drawn.
+</ParamField>
+
+<ParamField path="lines" type="List[Dict]" required>
+  Detected lines from `hough()`. Each dict must contain `rho` and `theta` keys.
+</ParamField>
+
+<ParamField path="line_colour" type="Tuple[int, int, int]" default="(255, 0, 0)">
+  RGB colour for the drawn lines. Default is red `(255, 0, 0)`. The overlay image is built in RGB space (`cv2.COLOR_GRAY2RGB`), so this tuple is interpreted as `(R, G, B)`.
+</ParamField>
+
+<ParamField path="thickness" type="int" default="2">
+  Line thickness in pixels passed to `cv2.line`.
+</ParamField>
+
+### Returns
+
+<ResponseField name="overlay" type="np.ndarray">
+  RGB uint8 image with detected lines drawn over the source image. Shape `(H, W, 3)`.
+</ResponseField>
+
+### Usage
+
+```python
+from utils import read_greyscale, remove_noise, store_overlay
+from edge_detectors import canny, hough, hough_lines
+
+image = read_greyscale("dataset/UoBDImage.jpg")
+denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+_, edge_map = canny(denoised, threshold=90, low_ratio=0.6)
+accumulator, rhos, thetas, lines = hough(edge_map)
+
+# draw lines onto the original image
+overlay = hough_lines(image, lines, line_colour=(255, 0, 0), thickness=2)
+
+# save the overlay
+store_overlay("artifacts/task_3/baseline/gaussian", "UoBDImage", "hough_lines_overlay_gaussian", overlay)
+```

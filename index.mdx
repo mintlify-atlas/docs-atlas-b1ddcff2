@@ -1,97 +1,58 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Cell Detection"
+description: "Classical edge detection and line feature extraction on HEp-2 cell microscopy images — built from scratch in Python."
 ---
 
-## Setting up
+Cell Detection is a Python computer vision project that implements and evaluates classical edge detection algorithms — Sobel, Prewitt, Laplacian, Canny — and Hough Transform line detection on HEp-2 cell microscopy images. All algorithms are implemented manually using NumPy and SciPy, with full support for parameter tuning, quantitative evaluation against ground truth edge maps, and automated artifact generation.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Learn what this project does and how it is structured.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Clone the repository and run the full pipeline in minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Edge Detection Concepts" icon="waveform-lines" href="/concepts/edge-detection">
+    Understand how each detector works and when to use it.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/reference/edge-detectors">
+    Full function signatures for edge detectors and utilities.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What's included
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Task 1: Gradient Detectors" icon="magnifying-glass" href="/tasks/task-1-gradient-detectors">
+    Sobel, Prewitt, and Laplacian edge detection with threshold sweeps and evaluation.
+  </Card>
+  <Card title="Task 2: Canny" icon="filter" href="/tasks/task-2-canny">
+    Canny edge detection with NMS, double thresholding, and hysteresis.
+  </Card>
+  <Card title="Task 3: Hough Transform" icon="draw-polygon" href="/tasks/task-3-hough-transform">
+    Line feature extraction by combining Canny and Hough Transform.
+  </Card>
+  <Card title="Preprocessing" icon="image" href="/concepts/preprocessing">
+    Gaussian and median noise reduction before edge detection.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## How the pipeline works
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Preprocess images">
+    Load cell images as greyscale float32 arrays and apply Gaussian or Median noise reduction using `read_greyscale` and `remove_noise`.
+  </Step>
+  <Step title="Run edge detectors">
+    Apply one or more edge detectors (Sobel, Prewitt, Laplacian, Canny) to produce gradient magnitude maps and binary edge maps.
+  </Step>
+  <Step title="Evaluate against ground truth">
+    Compute precision, recall, and F1-score by comparing edge maps to provided ground truth images using `evaluate_prediction`.
+  </Step>
+  <Step title="Tune parameters">
+    Run automated threshold or parameter sweeps to find the best-performing configuration per image and detector.
+  </Step>
+  <Step title="Generate artifacts">
+    Store edge maps, magnitude images, comparison plots, and evaluation tables to the `artifacts/` directory.
+  </Step>
+</Steps>

@@ -1,0 +1,129 @@
+---
+title: "Introduction"
+description: "A computer vision assignment implementing classical edge detection and line feature extraction on HEp-2 cell microscopy images, built from scratch in Python."
+keywords: ["cell detection", "edge detection", "HEp-2", "Sobel", "Prewitt", "Laplacian", "Canny", "Hough Transform", "computer vision"]
+---
+
+Cell Detection is a Python computer vision project that implements and evaluates classical edge detection algorithms on HEp-2 cell microscopy images. Every detector — Sobel, Prewitt, Laplacian, Canny — and the Hough Transform line detector are implemented manually using NumPy and SciPy, without relying on high-level OpenCV wrappers for core algorithmic logic. The project supports automated parameter tuning, quantitative evaluation against ground truth edge maps, and full artifact generation.
+
+<Warning>
+  This repository is an academic assignment submission for the CV&I HEp-2 Cell Detection coursework. If you are a student taking a similar course, do **not** copy or reuse this code in any form. Doing so may constitute academic misconduct or plagiarism under your institution's policies. You are responsible for ensuring your work is your own.
+</Warning>
+
+## The three tasks
+
+The assignment is structured around three tasks of increasing complexity, each building on the last.
+
+**Task 1 — Gradient-based detectors**
+
+Task 1 implements three classical gradient-based edge detectors: Sobel, Prewitt, and Laplacian. Each detector is applied to all images in the dataset under two preprocessing conditions (Gaussian and Median noise reduction). A threshold sweep identifies the optimal binarisation threshold per detector and image, and a tuned run regenerates outputs using those best-found values. Results are evaluated quantitatively against ground truth edge maps using precision, recall, and F1-score.
+
+**Task 2 — Canny edge detector**
+
+Task 2 implements the full Canny pipeline: non-maximum suppression, double thresholding, and hysteresis edge tracking. A two-dimensional parameter sweep over the high threshold and the low-to-high ratio is used to find the optimal Canny configuration for each image. As with Task 1, a tuned run is produced using the best parameters, and evaluation metrics are computed for each combination.
+
+**Task 3 — Canny + Hough Transform**
+
+Task 3 applies the tuned Canny detector to a single university-provided image (`UoBDImage.jpg`) and then runs the Hough Transform to detect line features. Both the parameter sweep and the tuned results are saved alongside visualisations of the Hough accumulator and detected line overlays.
+
+## Pipeline overview
+
+Every task follows the same five-stage pipeline:
+
+<Steps>
+  <Step title="Preprocess images">
+    Images are loaded as greyscale float32 arrays using `read_greyscale`. Noise is removed by `remove_noise`, which applies either a Gaussian filter (kernel size 5, sigma 1.4) or a Median filter (kernel size 5) depending on the configured method.
+  </Step>
+  <Step title="Run edge detectors">
+    One or more edge detectors from the `edge_detectors` module are applied to each preprocessed image, producing gradient magnitude maps and binarised edge maps.
+  </Step>
+  <Step title="Evaluate against ground truth">
+    The `evaluate_prediction` utility compares a predicted edge map to the provided ground truth and returns precision, recall, and F1-score.
+  </Step>
+  <Step title="Tune parameters">
+    `threshold_sweep` and `parameter_sweep` from the `utils` module iterate over candidate threshold values and parameter combinations, collecting evaluation metrics at each point to identify the best configuration.
+  </Step>
+  <Step title="Generate artifacts">
+    All outputs — edge maps, magnitude images, comparison plots, sweep graphs, and evaluation summary tables — are written to the `artifacts/` directory by `store_artifact`, `store_accumulator`, and `store_overlay`.
+  </Step>
+</Steps>
+
+## Module structure
+
+The project is organised into four source modules and two data directories:
+
+<Tree>
+  <Tree.Folder name="cell-detection" defaultOpen>
+    <Tree.File name="main.py" />
+    <Tree.File name="requirements.txt" />
+    <Tree.Folder name="edge_detectors" defaultOpen>
+      <Tree.File name="sobel.py" />
+      <Tree.File name="prewitt.py" />
+      <Tree.File name="laplacian.py" />
+      <Tree.File name="canny.py" />
+      <Tree.File name="hough.py" />
+    </Tree.Folder>
+    <Tree.Folder name="task_runners" defaultOpen>
+      <Tree.File name="run_assignment.py" />
+      <Tree.File name="run_task_1.py" />
+      <Tree.File name="run_task_2.py" />
+      <Tree.File name="run_task_3.py" />
+    </Tree.Folder>
+    <Tree.Folder name="utils" defaultOpen>
+      <Tree.File name="image_utils.py" />
+      <Tree.File name="normalisation_utils.py" />
+      <Tree.File name="evaluation_utils.py" />
+      <Tree.File name="tuning_utils.py" />
+      <Tree.File name="stdout_utils.py" />
+    </Tree.Folder>
+    <Tree.Folder name="artifacts">
+      <Tree.Folder name="task_1" />
+      <Tree.Folder name="task_2" />
+      <Tree.Folder name="task_3" />
+    </Tree.Folder>
+    <Tree.Folder name="dataset">
+      <Tree.Folder name="cells" />
+      <Tree.File name="UoBDImage.jpg" />
+    </Tree.Folder>
+  </Tree.Folder>
+</Tree>
+
+| Module | Responsibility |
+|---|---|
+| `edge_detectors/` | Implementations of Sobel, Prewitt, Laplacian, Canny, and Hough Transform. Exposed via `edge_detectors.__init__`. |
+| `task_runners/` | Orchestration logic for each task. `run_assignment` is the single entry point called from `main.py`. |
+| `utils/` | Shared helpers for image I/O, normalisation, evaluation, parameter sweeping, and rich console output. |
+| `artifacts/` | All generated images, plots, CSVs, and summary tables. Created automatically at runtime. |
+| `dataset/` | Input cell images (`.bmp`) with corresponding ground truth edge maps, plus `UoBDImage.jpg` for Task 3. |
+
+## Key dependencies
+
+| Package | Version | Purpose |
+|---|---|---|
+| `numpy` | 2.4.2 | Array operations, convolution kernels, gradient computation |
+| `scipy` | 1.17.1 | Kernel convolution and binary dilation via `ndimage` (edge detection core) |
+| `opencv-python` | 4.13.0.92 | Image I/O and auxiliary visualisation |
+| `matplotlib` | 3.10.8 | Sweep plots, comparison figures, accumulator heatmaps |
+| `rich` | 14.3.3 | Styled console output and progress bars |
+| `tabulate` | 0.10.0 | Formatted evaluation summary tables |
+
+## Academic integrity notice
+
+This repository was made public after its submission deadline of **24 March 2026 at 12:00 PM GMT**. If you are a student taking a similar course, do **not** copy or reuse this code in any form. Doing so may constitute academic misconduct or plagiarism under your institution's policies. You are responsible for ensuring your work is your own.
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Clone the repository, install dependencies, and run the full pipeline in minutes.
+  </Card>
+  <Card title="Edge detection concepts" icon="waveform-lines" href="/concepts/edge-detection">
+    Understand how each detector works mathematically and when each is appropriate.
+  </Card>
+  <Card title="Task 1: Gradient detectors" icon="magnifying-glass" href="/tasks/task-1-gradient-detectors">
+    See how Sobel, Prewitt, and Laplacian are implemented and evaluated.
+  </Card>
+  <Card title="API reference: edge detectors" icon="code" href="/reference/edge-detectors">
+    Full function signatures and parameter descriptions for every detector.
+  </Card>
+</CardGroup>

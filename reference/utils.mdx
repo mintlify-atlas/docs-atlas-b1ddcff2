@@ -1,0 +1,693 @@
+---
+title: 'Utilities reference'
+description: 'Complete API reference for every public function in the utils module.'
+keywords: ['utils', 'image utilities', 'normalisation', 'evaluation', 'tuning', 'reference']
+---
+
+All utilities are importable directly from the top-level `utils` package.
+
+```python
+from utils import (
+    read_greyscale, remove_noise, store_artifact, store_accumulator, store_overlay,
+    minmax_normalisation, threshold_percentile,
+    evaluate_prediction,
+    threshold_sweep, best_threshold, parameter_sweep, best_parameters,
+    console, task_progress,
+)
+```
+
+---
+
+## Image utilities
+
+Defined in `utils.image_utils`. Handles image I/O, noise removal, and artifact storage.
+
+---
+
+### `read_greyscale`
+
+```python
+read_greyscale(path)
+```
+
+Reads an image from disk and converts it to a normalised greyscale `float32` array.
+
+#### Parameters
+
+<ParamField path="path" type="str" required>
+  Filesystem path to the image file (e.g., `.bmp`, `.jpg`, `.png`).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="image" type="np.ndarray">
+  Greyscale `float32` array, shape `(H, W)`, values in `[0, 1]`. Read via `cv2.IMREAD_GRAYSCALE`, then divided by `255.0`.
+</ResponseField>
+
+#### Raises
+
+- `FileNotFoundError` — if the file does not exist or cannot be opened by OpenCV.
+
+#### Usage
+
+```python
+from utils import read_greyscale
+
+image = read_greyscale("dataset/cells/image.bmp")
+ground_truth = read_greyscale("dataset/cells/image_edges.bmp")
+```
+
+---
+
+### `remove_noise`
+
+```python
+remove_noise(image, method, ksize, sigma=1.4)
+```
+
+Applies Gaussian or median blur to remove noise from a greyscale image. `ksize` is automatically normalised to an odd integer because OpenCV requires odd kernel sizes.
+
+#### Parameters
+
+<ParamField path="image" type="np.ndarray" required>
+  Greyscale `float32` array in `[0, 1]`, shape `(H, W)`.
+</ParamField>
+
+<ParamField path="method" type="str" required>
+  Blur method. Must be `"gaussian"` or `"median"`.
+
+  - `"gaussian"` — `cv2.GaussianBlur` with `sigmaX=sigma`. Best for reducing random Gaussian noise.
+  - `"median"` — `cv2.medianBlur`. Internally converts to `uint8` and back. Best for salt-and-pepper (speckle) noise.
+</ParamField>
+
+<ParamField path="ksize" type="int" required>
+  Kernel size. If even, incremented by `1` internally to satisfy OpenCV's odd-kernel requirement.
+</ParamField>
+
+<ParamField path="sigma" type="float" default="1.4">
+  Standard deviation for Gaussian blur (`sigmaX`). Ignored when `method="median"`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="denoised" type="np.ndarray">
+  Denoised greyscale `float32` array, same shape as input, values in `[0, 1]`.
+</ResponseField>
+
+#### Raises
+
+- `ValueError` — if `method` is not `"gaussian"` or `"median"`.
+
+#### Usage
+
+```python
+from utils import read_greyscale, remove_noise
+
+image = read_greyscale("dataset/cells/image.bmp")
+
+gaussian_denoised = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+median_denoised   = remove_noise(image, method="median",   ksize=5)
+```
+
+---
+
+### `store_artifact`
+
+```python
+store_artifact(dir, filename, detector, type, noise_red, image)
+```
+
+Saves an edge detection artifact (gradient magnitude or binary edge map) to disk as a PNG. The output filename is constructed as `{filename}_{detector}_{type}_{noise_red}.png`.
+
+#### Parameters
+
+<ParamField path="dir" type="str" required>
+  Directory path where the file will be saved. Must already exist.
+</ParamField>
+
+<ParamField path="filename" type="str" required>
+  Base image name without extension (e.g., `"image001"`).
+</ParamField>
+
+<ParamField path="detector" type="str" required>
+  Edge detector label (e.g., `"sobel"`, `"prewitt"`, `"laplacian"`, `"canny"`).
+</ParamField>
+
+<ParamField path="type" type="str" required>
+  Artifact type label (e.g., `"mag"` for gradient magnitude, `"edges"` for binary edge map).
+</ParamField>
+
+<ParamField path="noise_red" type="str" required>
+  Noise reduction method label (e.g., `"gaussian"`, `"median"`).
+</ParamField>
+
+<ParamField path="image" type="np.ndarray" required>
+  Image array to save. `float32` in `[0, 1]`; converted to `uint8` internally before writing.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="result" type="int">
+  Always returns `1` on success. Useful for counting stored artifacts.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import store_artifact
+from edge_detectors import sobel
+
+gradient_magnitude, edge_map = sobel(denoised, threshold=90)
+
+store_artifact(
+    "artifacts/task_1/baseline/image001/gaussian",
+    "image001", "sobel", "mag", "gaussian",
+    gradient_magnitude
+)
+store_artifact(
+    "artifacts/task_1/baseline/image001/gaussian",
+    "image001", "sobel", "edges", "gaussian",
+    edge_map.astype("float32")
+)
+```
+
+---
+
+### `store_accumulator`
+
+```python
+store_accumulator(dir, filename, detector, type, noise_red, accumulator, rhos, thetas)
+```
+
+Plots the Hough accumulator with a log-scale (`np.log1p`) for peak visibility and saves it as a high-resolution PNG.
+
+#### Parameters
+
+<ParamField path="dir" type="str" required>
+  Output directory path.
+</ParamField>
+
+<ParamField path="filename" type="str" required>
+  Base image name without extension.
+</ParamField>
+
+<ParamField path="detector" type="str" required>
+  Detector label (e.g., `"hough"`).
+</ParamField>
+
+<ParamField path="type" type="str" required>
+  Artifact type label (e.g., `"accumulator"`).
+</ParamField>
+
+<ParamField path="noise_red" type="str" required>
+  Noise reduction method label.
+</ParamField>
+
+<ParamField path="accumulator" type="np.ndarray" required>
+  The Hough accumulator array from `hough()`. Shape `(len(rhos), len(thetas))`, dtype `uint64`.
+</ParamField>
+
+<ParamField path="rhos" type="np.ndarray" required>
+  Sampled rho values from `hough()`. Used for the y-axis extent of the plot.
+</ParamField>
+
+<ParamField path="thetas" type="np.ndarray" required>
+  Sampled theta values in radians from `hough()`. Used for the x-axis extent of the plot (converted to degrees).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="result" type="int">
+  Always returns `1` on success.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import store_accumulator
+from edge_detectors import hough
+
+accumulator, rhos, thetas, lines = hough(edge_map)
+
+store_accumulator(
+    "artifacts/task_3/baseline/gaussian",
+    "UoBDImage", "hough", "accumulator", "gaussian",
+    accumulator, rhos, thetas
+)
+```
+
+---
+
+### `store_overlay`
+
+```python
+store_overlay(dir, filename, detector, overlay)
+```
+
+Saves an RGB Hough line overlay image to disk. Handles RGB → BGR conversion for OpenCV.
+
+#### Parameters
+
+<ParamField path="dir" type="str" required>
+  Output directory path.
+</ParamField>
+
+<ParamField path="filename" type="str" required>
+  Base image name without extension.
+</ParamField>
+
+<ParamField path="detector" type="str" required>
+  Detector label (e.g., `"hough_lines"`).
+</ParamField>
+
+<ParamField path="overlay" type="np.ndarray" required>
+  RGB `uint8` image from `hough_lines()`. Shape `(H, W, 3)`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="result" type="int">
+  Always returns `1` on success.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import store_overlay
+from edge_detectors import hough_lines
+
+overlay = hough_lines(image, lines)
+store_overlay("artifacts/task_3/baseline/gaussian", "UoBDImage", "hough_lines_overlay_gaussian", overlay)
+```
+
+---
+
+## Normalisation utilities
+
+Defined in `utils.normalisation_utils`. Used internally by all edge detectors but also exported at the top level.
+
+---
+
+### `minmax_normalisation`
+
+```python
+minmax_normalisation(strength_map)
+```
+
+Maps all pixel values in an array to the range `[0, 1]` using min-max scaling. Handles the degenerate case where `max − min < 1e-12` by returning an all-zeros array.
+
+#### Parameters
+
+<ParamField path="strength_map" type="np.ndarray" required>
+  Edge strength map or any numeric array. Typically the raw `sqrt(Gx² + Gy²)` output from an edge detector.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="normalised" type="np.ndarray">
+  Array of the same shape as input with all values in `[0, 1]`. Returns `np.zeros_like(strength_map, dtype=float32)` when the input is constant.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import minmax_normalisation
+import numpy as np
+
+raw_magnitude = np.sqrt(gx**2 + gy**2)
+gradient_magnitude = minmax_normalisation(raw_magnitude)
+```
+
+---
+
+### `threshold_percentile`
+
+```python
+threshold_percentile(magnitude_image, percentile)
+```
+
+Creates a binary edge map by thresholding at the given percentile of the magnitude image.
+
+#### Parameters
+
+<ParamField path="magnitude_image" type="np.ndarray" required>
+  Normalised gradient magnitude array, typically the output of `minmax_normalisation`.
+</ParamField>
+
+<ParamField path="percentile" type="float" required>
+  Percentile cutoff. A value of `90` keeps the strongest 10% of responses as edges (pixels at or above the 90th percentile → `1`).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="edge_map" type="np.ndarray">
+  Binary array of the same shape as input. `uint8`, values `0` or `1`.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import threshold_percentile
+
+edge_map = threshold_percentile(gradient_magnitude, percentile=90)
+```
+
+---
+
+## Evaluation utilities
+
+Defined in `utils.evaluation_utils`.
+
+---
+
+### `evaluate_prediction`
+
+```python
+evaluate_prediction(prediction, ground_truth)
+```
+
+Computes precision, recall, and F1-score by comparing a predicted binary edge map against a ground-truth edge image.
+
+<Note>
+  The ground truth polarity is inverted before comparison: pixels with value `≤ 0.5` (dark / edge pixels in the ground truth BMP) are mapped to `1`, and the rest (white background) to `0`. This matches the convention used in the provided HEp-2 ground truth images and corrects for the fact that edge detectors produce white edges on black backgrounds.
+</Note>
+
+#### Parameters
+
+<ParamField path="prediction" type="np.ndarray" required>
+  Binary edge map from an edge detector. `uint8`, values `0` or `1`, shape `(H, W)`.
+</ParamField>
+
+<ParamField path="ground_truth" type="np.ndarray" required>
+  Ground truth image read via `read_greyscale`. `float32` in `[0, 1]`, shape `(H, W)`. Internally binarised: pixels `≤ 0.5` → `1`, rest → `0`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="precision" type="float">
+  `TP / (TP + FP)`. Returns `0.0` if no edges were predicted (division-by-zero guard).
+</ResponseField>
+
+<ResponseField name="recall" type="float">
+  `TP / (TP + FN)`. Returns `0.0` if no true edges exist in the ground truth.
+</ResponseField>
+
+<ResponseField name="f1_score" type="float">
+  `2 × precision × recall / (precision + recall)`. Returns `0.0` if both precision and recall are zero.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import read_greyscale, remove_noise, evaluate_prediction
+from edge_detectors import sobel
+
+image        = read_greyscale("dataset/cells/image001.bmp")
+ground_truth = read_greyscale("dataset/cells/image001_edges.bmp")
+denoised     = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+_, edge_map = sobel(denoised, threshold=90)
+precision, recall, f1 = evaluate_prediction(edge_map, ground_truth)
+
+print(f"Precision: {precision:.4f}  Recall: {recall:.4f}  F1: {f1:.4f}")
+```
+
+---
+
+## Tuning utilities
+
+Defined in `utils.tuning_utils`. Used to sweep detector parameters and identify the configuration with the highest F1-score.
+
+---
+
+### `threshold_sweep`
+
+```python
+threshold_sweep(edge_detector, image, ground_truth, thresholds)
+```
+
+Runs an edge detector at several threshold values and collects precision, recall, and F1 for each. Designed for Sobel, Prewitt, and Laplacian.
+
+#### Parameters
+
+<ParamField path="edge_detector" type="Callable" required>
+  Any detector with the signature `(image, threshold=...) → (magnitude, edge_map)`. Pass `sobel`, `prewitt`, or `laplacian` directly.
+</ParamField>
+
+<ParamField path="image" type="np.ndarray" required>
+  Pre-processed greyscale `float32` image in `[0, 1]`.
+</ParamField>
+
+<ParamField path="ground_truth" type="np.ndarray" required>
+  Ground truth image, passed directly to `evaluate_prediction`.
+</ParamField>
+
+<ParamField path="thresholds" type="List[int]" required>
+  List of percentile threshold values to evaluate (e.g., `[80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]`).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="results" type="List[Dict]">
+  One dict per threshold value.
+
+  <Expandable title="Dict keys">
+    <ResponseField name="threshold" type="int">
+      Percentile threshold used.
+    </ResponseField>
+    <ResponseField name="threshold_magnitude" type="float">
+      Absolute magnitude value at that percentile (`np.percentile(mag, threshold)`).
+    </ResponseField>
+    <ResponseField name="precision" type="float">
+      Precision score at this threshold.
+    </ResponseField>
+    <ResponseField name="recall" type="float">
+      Recall score at this threshold.
+    </ResponseField>
+    <ResponseField name="f1" type="float">
+      F1-score at this threshold.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import read_greyscale, remove_noise, threshold_sweep, best_threshold
+from edge_detectors import sobel
+
+image        = read_greyscale("dataset/cells/image001.bmp")
+ground_truth = read_greyscale("dataset/cells/image001_edges.bmp")
+denoised     = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+thresholds = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+results    = threshold_sweep(sobel, denoised, ground_truth, thresholds)
+
+best_t = best_threshold(results)
+print(f"Best threshold: {best_t}")
+```
+
+---
+
+### `best_threshold`
+
+```python
+best_threshold(results)
+```
+
+Selects the threshold with the highest F1-score from the output of `threshold_sweep`.
+
+#### Parameters
+
+<ParamField path="results" type="List[Dict]" required>
+  List of result dicts returned by `threshold_sweep`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="threshold" type="int">
+  The threshold value (from the `"threshold"` key) that produced the highest `"f1"` value.
+</ResponseField>
+
+---
+
+### `parameter_sweep`
+
+```python
+parameter_sweep(edge_detector, image, ground_truth, thresholds, low_ratios)
+```
+
+Sweeps Canny's two-dimensional parameter space: every combination of `threshold` and `low_ratio`. Calls `canny` with `return_thresholds=True` to capture the absolute threshold values.
+
+#### Parameters
+
+<ParamField path="edge_detector" type="Callable" required>
+  Must be `canny` (or any callable with matching signature: `(image, threshold=..., low_ratio=..., return_thresholds=True) → (mag, edges, high_t, low_t)`).
+</ParamField>
+
+<ParamField path="image" type="np.ndarray" required>
+  Pre-processed greyscale `float32` image in `[0, 1]`.
+</ParamField>
+
+<ParamField path="ground_truth" type="np.ndarray" required>
+  Ground truth image passed to `evaluate_prediction`.
+</ParamField>
+
+<ParamField path="thresholds" type="List[int]" required>
+  Percentile threshold values to sweep.
+</ParamField>
+
+<ParamField path="low_ratios" type="List[float]" required>
+  Low-ratio values to sweep (e.g., `[0.3, 0.4, 0.5, 0.6, 0.7]`).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="results" type="List[Dict]">
+  One dict per `(threshold, low_ratio)` combination.
+
+  <Expandable title="Dict keys">
+    <ResponseField name="threshold" type="int">
+      Percentile threshold used.
+    </ResponseField>
+    <ResponseField name="high_threshold" type="float">
+      Absolute high threshold value computed by `canny`.
+    </ResponseField>
+    <ResponseField name="low_threshold" type="float">
+      Absolute low threshold value computed by `canny`.
+    </ResponseField>
+    <ResponseField name="low_ratio" type="float">
+      Low ratio used in this run.
+    </ResponseField>
+    <ResponseField name="precision" type="float">
+      Precision score.
+    </ResponseField>
+    <ResponseField name="recall" type="float">
+      Recall score.
+    </ResponseField>
+    <ResponseField name="f1" type="float">
+      F1-score.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import read_greyscale, remove_noise, parameter_sweep, best_parameters
+from edge_detectors import canny
+
+image        = read_greyscale("dataset/cells/image001.bmp")
+ground_truth = read_greyscale("dataset/cells/image001_edges.bmp")
+denoised     = remove_noise(image, method="gaussian", ksize=5, sigma=1.4)
+
+thresholds = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+low_ratios = [0.3, 0.4, 0.5, 0.6, 0.7]
+
+results = parameter_sweep(canny, denoised, ground_truth, thresholds, low_ratios)
+
+best_t, best_lr = best_parameters(results)
+print(f"Best threshold: {best_t}, Best low_ratio: {best_lr}")
+```
+
+---
+
+### `best_parameters`
+
+```python
+best_parameters(results)
+```
+
+Selects the `(threshold, low_ratio)` pair with the highest F1-score from the output of `parameter_sweep`.
+
+#### Parameters
+
+<ParamField path="results" type="List[Dict]" required>
+  List of result dicts returned by `parameter_sweep`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="threshold" type="int">
+  Percentile threshold from the best-performing run.
+</ResponseField>
+
+<ResponseField name="low_ratio" type="float">
+  Low ratio from the best-performing run.
+</ResponseField>
+
+---
+
+## stdout utilities
+
+Defined in `utils.stdout_utils`. Provides Rich-powered console output and progress display.
+
+---
+
+### `console`
+
+```python
+console  # rich.console.Console instance
+```
+
+A module-level `rich.console.Console` instance. Use it wherever styled terminal output is needed.
+
+```python
+from utils import console
+
+console.print("[bold blue]Running edge detection...[/bold blue]")
+```
+
+---
+
+### `task_progress`
+
+```python
+task_progress(description, total)
+```
+
+Creates a Rich progress bar that runs in a background thread, allowing long-running loops to update progress independently of the main thread.
+
+#### Parameters
+
+<ParamField path="description" type="str" required>
+  Label text displayed next to the progress bar (rendered in bold blue).
+</ParamField>
+
+<ParamField path="total" type="int" required>
+  Total number of steps the progress bar tracks.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="stdout_event" type="threading.Event">
+  Set this event to stop the progress bar thread: `stdout_event.set()`.
+</ResponseField>
+
+<ResponseField name="thread" type="threading.Thread">
+  Background daemon thread running the `Live` display. Call `thread.join()` after setting the event to wait for it to finish.
+</ResponseField>
+
+<ResponseField name="progress" type="rich.progress.Progress">
+  The underlying `Progress` instance. Call `progress.update(task_id, advance=N)` inside your loop to increment the bar by `N` steps.
+</ResponseField>
+
+<ResponseField name="task_id" type="rich.progress.TaskID">
+  Task identifier pre-registered on the progress instance with `total` steps.
+</ResponseField>
+
+#### Usage
+
+```python
+from utils import task_progress
+
+images = ["image001", "image002", "image003"]
+stdout_event, thread, progress, task_id = task_progress("Processing images", total=len(images))
+
+for name in images:
+    # ... process image ...
+    progress.update(task_id, advance=1)
+
+stdout_event.set()
+thread.join()
+```

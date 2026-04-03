@@ -1,0 +1,396 @@
+---
+title: 'Edge detection'
+description: 'Theory and implementation of Sobel, Prewitt, Laplacian, Canny, and Hough Transform detectors.'
+keywords: ['edge detection', 'sobel', 'prewitt', 'laplacian', 'canny', 'hough transform', 'gradient magnitude', 'NMS', 'hysteresis']
+---
+
+All detectors in this project work on a grayscale `float32` image normalised to `[0, 1]` that has already been denoised. See [Preprocessing](/concepts/preprocessing) for how images are prepared before reaching the detectors.
+
+The detectors fall into two categories:
+
+- **Gradient-based**: Sobel, Prewitt, Laplacian — convolve fixed kernels to find intensity changes.
+- **Multi-stage pipeline**: Canny — gradient computation followed by NMS, double thresholding, and hysteresis.
+- **Feature extraction**: Hough Transform — operates on a Canny edge map to detect straight lines.
+
+## Gradient-based detectors
+
+<Tabs>
+  <Tab title="Sobel">
+    The Sobel detector uses two 3×3 kernels. `Kx` detects horizontal intensity changes (vertical edges) and `Ky` detects vertical intensity changes (horizontal edges). The central row or column is weighted by 2, which provides a degree of smoothing that makes Sobel less sensitive to noise than Prewitt.
+
+    ```python
+    # sobel kernels
+    kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  2,  1], [ 0,  0,  0],[-1, -2, -1]], dtype=np.float32)
+    ```
+
+    The kernels are convolved onto the image using `scipy.ndimage.convolve` in `reflect` mode. Reflect mode mirrors pixels at the image border so that the kernel never reads outside the image bounds.
+
+    ```python
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+    ```
+
+    The gradient magnitude combines both directional responses:
+
+    ```
+    |∇I| = sqrt(Gx² + Gy²)
+    ```
+
+    ```python
+    # compute the edge strength map and minmax normalise for the gradient magnitude
+    strength_map = np.sqrt((gx * gx) + (gy * gy))
+    gradient_magnitude = minmax_normalisation(strength_map)
+
+    # keep the strongest 10% of strongest gradient magnitudes in the edge map
+    edge_map = threshold_percentile(gradient_magnitude, percentile=threshold)
+
+    return gradient_magnitude, edge_map
+    ```
+
+    <Note>
+    The strength map is min-max normalised before thresholding. This maps the minimum magnitude to 0 and the maximum to 1, so the percentile threshold is always relative to the actual range of responses in the image rather than an absolute magnitude value.
+    </Note>
+  </Tab>
+  <Tab title="Prewitt">
+    The Prewitt detector uses the same two-kernel approach as Sobel but with uniform weights across all rows or columns. There is no central weighting factor.
+
+    ```python
+    # prewitt kernels with uniform weights
+    kx = np.array([[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  1,  1], [ 0,  0,  0], [-1, -1, -1]], dtype=np.float32)
+    ```
+
+    The remainder of the pipeline is identical to Sobel: `scipy.ndimage.convolve` in `reflect` mode, gradient magnitude via `sqrt(Gx² + Gy²)`, min-max normalisation, and percentile thresholding.
+
+    ```python
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+
+    strength_map = np.sqrt((gx * gx) + (gy * gy))
+    gradient_magnitude = minmax_normalisation(strength_map)
+
+    edges = threshold_percentile(gradient_magnitude, percentile=threshold)
+
+    return gradient_magnitude, edges
+    ```
+
+    <Info>
+    Because Prewitt's uniform weights provide no directional smoothing, it is more sensitive to noise than Sobel. Both methods detect the same types of edges, but in practice Prewitt tends to produce noisier magnitude maps — particularly on images with Gaussian noise where Sobel's weighted centre suppresses spurious responses.
+    </Info>
+  </Tab>
+  <Tab title="Laplacian">
+    The Laplacian detector uses a single 8-neighbour 3×3 kernel that computes a second-order derivative. Unlike Sobel and Prewitt, it captures intensity change in all directions — including diagonals — in one convolution.
+
+    ```python
+    # laplacian kernel (8-neighbour)
+    k = np.array([[1,  1,  1], [1, -8,  1], [1,  1,  1]], dtype=np.float32)
+    ```
+
+    The kernel response approximates:
+
+    ```
+    ∇²I ≈ Σ(neighbours) − 8 · I(center)
+    ```
+
+    Because the Laplacian response can be positive or negative depending on the direction of intensity change, the absolute value is taken before normalisation:
+
+    ```python
+    laplacian_gradient = ndimage.convolve(image, k, mode="reflect")
+
+    # take the absolute value of the gradient and normalise the values
+    absolute_laplacian = np.abs(laplacian_gradient)
+    normalised_laplacian = minmax_normalisation(absolute_laplacian)
+
+    # keep the strongest 10% of strongest gradient magnitudes in the edge map
+    edges = threshold_percentile(normalised_laplacian, percentile=threshold)
+
+    return normalised_laplacian, edges
+    ```
+
+    <Note>
+    The single-kernel, second-order nature of the Laplacian makes it highly sensitive to noise. A stricter threshold (e.g. 95th percentile) was tested but dropped back to 90 to keep comparisons fair across all detectors and because 90 performed better in F1 evaluation. Threshold tuning via sweep identifies the best value per image.
+    </Note>
+  </Tab>
+</Tabs>
+
+### Normalisation and thresholding
+
+Both normalisation steps are implemented in `utils/normalisation_utils.py` and shared across all gradient-based detectors.
+
+<AccordionGroup>
+  <Accordion title="minmax_normalisation">
+    Maps the full range of edge strength values to `[0, 1]`. A small epsilon (`1e-12`) guards against division by zero when all pixels have identical values.
+
+    ```python
+    def minmax_normalisation(strength_map: np.ndarray) -> np.ndarray:
+        """
+        Find the lowest and highest pixel values in the edge strength map and normalise all of them
+        to be in the range (0, 1), i.e. min-max normalisation, maps min to 0 and max to 1
+        - ensures consistent scaling for visualisation and thresholds across edge detectors
+        """
+        min_pixel, max_pixel = float(strength_map.min()), float(strength_map.max())
+        # handle edge cases, divide by 0 and also use 1e-12 to account for floating point precision errors
+        if max_pixel - min_pixel < 1e-12:
+            return np.zeros_like(strength_map, dtype=np.float32)
+
+        return (strength_map - min_pixel) / (max_pixel - min_pixel)
+    ```
+  </Accordion>
+  <Accordion title="threshold_percentile">
+    Produces a binary edge map by keeping only pixels whose normalised magnitude meets or exceeds the p-th percentile. A threshold of 90 retains the strongest 10% of gradient responses.
+
+    ```python
+    def threshold_percentile(magnitude_image: np.ndarray, percentile: float) -> np.ndarray:
+        """
+        Create a binary edge map by using thresholds at the p-th percentile
+        - e.g. percentile=90 keeps the strongest 10% of responses
+        - returns a binary image where 1 indicates edge pixels
+        """
+        threshold = np.percentile(magnitude_image, percentile)
+        return (magnitude_image >= threshold).astype(np.uint8)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Canny edge detector
+
+Canny is a multi-stage pipeline. Rather than applying a single threshold to a gradient magnitude image, it combines gradient direction with non-maximum suppression and hysteresis to produce thin, connected edge contours.
+
+<Note>
+Although the conventional Canny implementation applies Gaussian smoothing internally, this project applies the noise reduction step externally (in the preprocessing stage) to keep the pipeline consistent across all detectors. The Gaussian-smoothed image is passed directly to `canny()`, which has the same effect.
+</Note>
+
+<Steps>
+  <Step title="Compute Sobel gradients">
+    Canny reuses the same Sobel kernels as the standalone Sobel detector to compute horizontal and vertical gradients, plus the gradient direction at each pixel.
+
+    ```python
+    # sobel kernels
+    kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  2,  1], [ 0,  0,  0],[-1, -2, -1]], dtype=np.float32)
+
+    # convolve 3x3 kernels onto image and compute the weighted sum to get the gradient
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+
+    # compute magnitude and direction from sobel components
+    magnitude = np.sqrt((gx * gx) + (gy * gy))
+    direction = np.rad2deg(np.arctan2(gy, gx)).astype(np.float32)
+    ```
+
+    `np.arctan2` returns angles in the range `[-180°, 180°]`. These are used directly in the NMS step to determine gradient orientation without wrapping.
+  </Step>
+  <Step title="Non-maximum suppression (NMS)">
+    NMS thins out the gradient magnitude image so that each detected edge is only one pixel wide. For each pixel, the algorithm identifies two neighbours along the gradient orientation and suppresses the pixel if it is not a local maximum.
+
+    Gradient angles are mapped to four orientation bins:
+
+    | Bin | Angle ranges | Neighbours compared |
+    |---|---|---|
+    | 0° (horizontal) | `[-22.5°, 22.5°]`, `[157.5°, 180°]`, `[-180°, -157.5°]` | East, West |
+    | 45° (diagonal) | `[22.5°, 67.5°]`, `[-157.5°, -112.5°]` | NE, SW |
+    | 90° (vertical) | `[67.5°, 112.5°]`, `[-112.5°, -67.5°]` | North, South |
+    | 135° (diagonal) | `[112.5°, 157.5°]`, `[-67.5°, -22.5°]` | NW, SE |
+
+    ```python
+    def _nms(magnitude: np.ndarray, direction: np.ndarray) -> np.ndarray:
+        height, width = magnitude.shape
+        suppressed_edges = np.zeros((height, width), dtype=np.float32)
+
+        for y in range(1, height - 1):
+            for x in range(1, width - 1):
+                neighbour_1 = 0.0
+                neighbour_2 = 0.0
+                orientation = direction[y, x]
+
+                # horizontal (0 deg)
+                if (-22.5 <= orientation < 22.5) or (157.5 <= orientation < 180) or (-180 <= orientation < -157.5):
+                    neighbour_1 = magnitude[y, x + 1]
+                    neighbour_2 = magnitude[y, x - 1]
+
+                # diagonal (45 deg)
+                elif (22.5 <= orientation < 67.5) or (-157.5 <= orientation < -112.5):
+                    neighbour_1 = magnitude[y + 1, x - 1]
+                    neighbour_2 = magnitude[y - 1, x + 1]
+
+                # vertical (90 deg)
+                elif (67.5 <= orientation < 112.5) or (-112.5 <= orientation < -67.5):
+                    neighbour_1 = magnitude[y + 1, x]
+                    neighbour_2 = magnitude[y - 1, x]
+
+                # diagonal (135 deg)
+                else:
+                    neighbour_1 = magnitude[y - 1, x - 1]
+                    neighbour_2 = magnitude[y + 1, x + 1]
+
+                # keep pixel only if it is a local maximum
+                if magnitude[y, x] >= neighbour_1 and magnitude[y, x] >= neighbour_2:
+                    suppressed_edges[y, x] = magnitude[y, x]
+
+        return suppressed_edges
+    ```
+  </Step>
+  <Step title="Double thresholding">
+    Rather than a single cut-off, Canny classifies pixels into three categories using two thresholds:
+
+    - **Strong edges**: magnitude ≥ high threshold — definite edge pixels.
+    - **Weak edges**: low threshold ≤ magnitude < high threshold — potential edge pixels.
+    - **Suppressed**: magnitude < low threshold — discarded.
+
+    The high threshold is derived as a percentile of the suppressed magnitude values, making it adaptive to each image. The low threshold is then a fixed ratio of the high threshold.
+
+    ```python
+    # derive the high threshold as a percentile of the suppressed gradient magnitudes,
+    # then compute the low threshold as a fraction of the high threshold
+    high_threshold = np.percentile(suppressed, threshold)
+    low_threshold = low_ratio * high_threshold
+
+    # apply double thresholding using the computed thresholds
+    high_mask = suppressed >= high_threshold
+    low_mask = (suppressed >= low_threshold) & (suppressed < high_threshold)
+    ```
+
+    <Info>
+    A `low_ratio` of `0.6` is the default. During parameter sweeps, ratios of `[0.3, 0.4, 0.5, 0.6, 0.7]` are evaluated to find the combination that maximises F1-score for each image.
+    </Info>
+  </Step>
+  <Step title="Hysteresis">
+    Hysteresis resolves the ambiguous weak edge pixels. Starting from the strong edge pixels, the algorithm iteratively expands into adjacent weak pixels using 8-connectivity (binary dilation with a 3×3 structuring element). Weak pixels reachable from a strong edge are promoted to true edges; isolated weak pixels are discarded.
+
+    ```python
+    def _hysteresis(high_mask: np.ndarray, low_mask: np.ndarray) -> np.ndarray:
+        # create boolean arrays of the thresholded edge masks edges
+        strong_edges = high_mask.astype(bool)
+        weak_edges = low_mask.astype(bool)
+
+        # define a 3x3 array of 1s to compute 8-connectivity
+        structure = np.ones((3, 3), dtype=bool)
+
+        # setup loop that only breaks when we have converged onto the final edge map (no change)
+        grown_edges = strong_edges.copy()
+        while True:
+
+            # compute the edge growth (handled by scipy.ndimage.binary_dilation())
+            connected = ndimage.binary_dilation(grown_edges, structure=structure) & weak_edges
+
+            # add weak pixels that are 8-connected to the current grown strong-edge region
+            updated_grown_edges = grown_edges | connected
+
+            # break if we have reached the final edge map, else iterate
+            if np.array_equal(updated_grown_edges, grown_edges):
+                break
+            grown_edges = updated_grown_edges
+
+        return grown_edges.astype(np.uint8)
+    ```
+
+    The loop converges when no new weak pixels are added in a dilation step. The final output is a binary edge map where strong edges and their connected weak neighbours are set to 1; all other pixels are 0.
+  </Step>
+</Steps>
+
+### Canny function signature
+
+```python
+def canny(
+    image: np.ndarray, threshold: int = 90, low_ratio: float = 0.6, return_thresholds: bool = False
+) -> Tuple[np.ndarray, np.ndarray] | Tuple[np.ndarray, np.ndarray, float, float]:
+```
+
+Setting `return_thresholds=True` causes the function to return the computed `high_threshold` and `low_threshold` values alongside the magnitude and edge map. This flag is used internally during parameter sweeps to record the actual threshold values applied.
+
+---
+
+## Hough Transform
+
+The Hough Transform operates on a binary edge map — produced by the Canny detector — to detect straight lines. It works by mapping each edge pixel into a parameter space (rho, theta) and counting votes.
+
+### Polar parameterisation
+
+Every straight line in image space can be expressed in polar coordinates as:
+
+```
+rho = x · cos(theta) + y · sin(theta)
+```
+
+where `theta` is the angle of the line's normal and `rho` is its perpendicular distance from the origin. This form handles vertical lines (which would have undefined slope in slope-intercept form).
+
+`theta` is sampled from -90° to +89° and `rho` from `-diagonal` to `+diagonal` (where `diagonal = ceil(hypot(height, width))`).
+
+### Building the accumulator
+
+```python
+# define the discrete hough parameter space
+diagonal = int(np.ceil(np.hypot(height, width)))
+
+rhos = np.arange(-diagonal, diagonal + rho_step, rho_step, dtype=np.float32)
+thetas_deg = np.arange(-90.0, 90.0, theta_step, dtype=np.float32)
+thetas = np.deg2rad(thetas_deg)
+
+cos_t = np.cos(thetas)
+sin_t = np.sin(thetas)
+
+# initialise accumulator as an array of zeros
+accumulator = np.zeros((len(rhos), len(thetas)), dtype=np.uint64)
+
+# vote from each edge point across all theta values
+y_coords, x_coords = np.nonzero(edge_map)
+
+for y, x in zip(y_coords, x_coords):
+    rho_values = x * cos_t + y * sin_t
+    rho_indices = np.round((rho_values + diagonal) / rho_step).astype(np.int32)
+    rho_indices = np.clip(rho_indices, 0, len(rhos) - 1)
+    accumulator[rho_indices, np.arange(len(thetas))] += 1
+```
+
+Each edge pixel casts one vote for every sampled `theta` value. The corresponding `rho` is computed and the appropriate accumulator cell is incremented. Cells with a high vote count correspond to lines that many edge pixels agree upon.
+
+### Peak detection
+
+Strong peaks in the accumulator are identified using a threshold relative to the maximum vote count, followed by NMS in Hough space:
+
+```python
+# threshold relative to the strongest peak
+max_vote = int(accumulator.max()) if accumulator.size > 0 else 0
+min_votes = max(1, int(np.ceil(vote_threshold_ratio * max_vote)))
+
+# ensure NMS window is odd
+nms_window = nms_window + 1 if nms_window % 2 == 0 else nms_window
+
+# apply NMS in Hough space to suppress nearby duplicate peaks
+local_max = accumulator == ndimage.maximum_filter(
+    accumulator,
+    size=(nms_window, nms_window),
+    mode="constant",
+    cval=0
+)
+
+peak_mask = local_max & (accumulator >= min_votes)
+peak_indices = np.argwhere(peak_mask)
+```
+
+<Info>
+`ndimage.maximum_filter` is used here in the same role as the pixel-by-pixel NMS in the Canny implementation — both suppress non-maxima, but one operates in image space and the other in Hough parameter space.
+</Info>
+
+### Detected lines
+
+Each surviving peak is stored as a dictionary containing the polar parameters and vote count, sorted by vote strength and capped at `max_lines`:
+
+```python
+lines = []
+for rho_index, theta_index in peak_indices:
+    lines.append({
+        "rho": float(rhos[rho_index]),
+        "theta": float(thetas[theta_index]),
+        "theta_deg": float(thetas_deg[theta_index]),
+        "votes": int(accumulator[rho_index, theta_index]),
+    })
+
+lines.sort(key=lambda row: row["votes"], reverse=True)
+lines = lines[:max_lines]
+```
+
+These lines can then be rendered onto the original image using `hough_lines()`, which converts each `(rho, theta)` pair back to image-space endpoints and draws them with `cv2.line`.

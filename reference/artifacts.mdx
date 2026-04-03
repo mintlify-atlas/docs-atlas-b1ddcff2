@@ -1,0 +1,336 @@
+---
+title: 'Artifacts reference'
+description: 'Directory structure, file naming conventions, and data formats for all generated artifacts.'
+keywords: ['artifacts', 'output', 'directory structure', 'evaluation', 'CSV', 'naming convention']
+---
+
+All outputs produced by running the assignment pipeline are called **artifacts**. They are written to the `artifacts/` directory at the project root and organised by task, run type, image, and noise reduction method.
+
+<Note>
+  Run `python main.py` (with task flags set to `True` in `main.py`) to regenerate all artifacts. Threshold and parameter sweeps take approximately 400 seconds each.
+</Note>
+
+---
+
+## Directory structure
+
+<Tree>
+  <Tree.Folder name="artifacts" defaultOpen>
+    <Tree.Folder name="task_1" defaultOpen>
+      <Tree.Folder name="baseline" defaultOpen>
+        <Tree.Folder name="<image_name>" defaultOpen>
+          <Tree.Folder name="gaussian" defaultOpen>
+            <Tree.File name="<image>_sobel_mag_gaussian.png" />
+            <Tree.File name="<image>_sobel_edges_gaussian.png" />
+            <Tree.File name="<image>_prewitt_mag_gaussian.png" />
+            <Tree.File name="<image>_prewitt_edges_gaussian.png" />
+            <Tree.File name="<image>_laplacian_mag_gaussian.png" />
+            <Tree.File name="<image>_laplacian_edges_gaussian.png" />
+          </Tree.Folder>
+          <Tree.Folder name="median">
+            <Tree.File name="<image>_sobel_mag_median.png" />
+            <Tree.File name="<image>_sobel_edges_median.png" />
+            <Tree.File name="<image>_prewitt_mag_median.png" />
+            <Tree.File name="<image>_prewitt_edges_median.png" />
+            <Tree.File name="<image>_laplacian_mag_median.png" />
+            <Tree.File name="<image>_laplacian_edges_median.png" />
+          </Tree.Folder>
+        </Tree.Folder>
+        <Tree.Folder name="baseline_findings">
+          <Tree.File name="<image>_evaluation.txt" />
+          <Tree.File name="<image>_comparison.png" />
+          <Tree.File name="baseline_summary_averages.txt" />
+        </Tree.Folder>
+      </Tree.Folder>
+      <Tree.Folder name="threshold_sweep">
+        <Tree.Folder name="raw_results">
+          <Tree.File name="<image>_sobel_gaussian_threshold_sweep.csv" />
+          <Tree.File name="<image>_sobel_median_threshold_sweep.csv" />
+          <Tree.File name="<image>_prewitt_gaussian_threshold_sweep.csv" />
+          <Tree.File name="<image>_prewitt_median_threshold_sweep.csv" />
+          <Tree.File name="<image>_laplacian_gaussian_threshold_sweep.csv" />
+          <Tree.File name="<image>_laplacian_median_threshold_sweep.csv" />
+        </Tree.Folder>
+        <Tree.File name="<image>_threshold_vs_f1_gaussian.png" />
+        <Tree.File name="<image>_threshold_vs_f1_median.png" />
+      </Tree.Folder>
+      <Tree.Folder name="tuned">
+        <Tree.Folder name="<image_name>">
+          <Tree.Folder name="gaussian">
+            <Tree.File name="<image>_sobel_mag_gaussian.png" />
+            <Tree.File name="<image>_sobel_edges_gaussian.png" />
+            <Tree.File name="(same pattern for prewitt and laplacian)" />
+          </Tree.Folder>
+          <Tree.Folder name="median">
+            <Tree.File name="(same pattern with _median suffix)" />
+          </Tree.Folder>
+        </Tree.Folder>
+        <Tree.Folder name="tuned_findings">
+          <Tree.File name="<image>_tuned_evaluation.txt" />
+          <Tree.File name="<image>_comparison.png" />
+          <Tree.File name="tuned_summary_averages.txt" />
+        </Tree.Folder>
+      </Tree.Folder>
+      <Tree.File name="task1_all_images_compact_comparison.png" />
+    </Tree.Folder>
+    <Tree.Folder name="task_2">
+      <Tree.Folder name="baseline">
+        <Tree.Folder name="<image_name>">
+          <Tree.Folder name="gaussian">
+            <Tree.File name="<image>_canny_mag_gaussian.png" />
+            <Tree.File name="<image>_canny_edges_gaussian.png" />
+          </Tree.Folder>
+          <Tree.Folder name="median">
+            <Tree.File name="<image>_canny_mag_median.png" />
+            <Tree.File name="<image>_canny_edges_median.png" />
+          </Tree.Folder>
+        </Tree.Folder>
+        <Tree.Folder name="baseline_findings">
+          <Tree.File name="<image>_evaluation.txt" />
+          <Tree.File name="<image>_comparison.png" />
+          <Tree.File name="baseline_summary_averages.txt" />
+        </Tree.Folder>
+      </Tree.Folder>
+      <Tree.Folder name="parameter_sweep">
+        <Tree.Folder name="raw_results">
+          <Tree.File name="<image>_canny_gaussian_parameter_sweep.csv" />
+          <Tree.File name="<image>_canny_median_parameter_sweep.csv" />
+        </Tree.Folder>
+        <Tree.File name="<image>_parameter_sweep.png" />
+      </Tree.Folder>
+      <Tree.Folder name="tuned">
+        <Tree.Folder name="<image_name>">
+          <Tree.Folder name="gaussian">
+            <Tree.File name="<image>_canny_mag_gaussian.png" />
+            <Tree.File name="<image>_canny_edges_gaussian.png" />
+          </Tree.Folder>
+          <Tree.Folder name="median">
+            <Tree.File name="<image>_canny_mag_median.png" />
+            <Tree.File name="<image>_canny_edges_median.png" />
+          </Tree.Folder>
+        </Tree.Folder>
+        <Tree.Folder name="tuned_findings">
+          <Tree.File name="<image>_tuned_evaluation.txt" />
+          <Tree.File name="<image>_comparison.png" />
+          <Tree.File name="tuned_summary_averages.txt" />
+        </Tree.Folder>
+      </Tree.Folder>
+      <Tree.File name="task2_all_images_compact_comparison.png" />
+    </Tree.Folder>
+    <Tree.Folder name="task_3">
+      <Tree.Folder name="baseline">
+        <Tree.Folder name="gaussian">
+          <Tree.File name="UoBDImage_canny_mag_gaussian.png" />
+          <Tree.File name="UoBDImage_canny_edges_gaussian.png" />
+          <Tree.File name="UoBDImage_hough_accumulator_gaussian.png" />
+          <Tree.File name="UoBDImage_hough_lines_overlay_gaussian.png" />
+        </Tree.Folder>
+        <Tree.Folder name="median">
+          <Tree.File name="UoBDImage_canny_mag_median.png" />
+          <Tree.File name="UoBDImage_canny_edges_median.png" />
+          <Tree.File name="UoBDImage_hough_accumulator_median.png" />
+          <Tree.File name="UoBDImage_hough_lines_overlay_median.png" />
+        </Tree.Folder>
+        <Tree.Folder name="baseline_findings">
+          <Tree.File name="UoBDImage_evaluation.txt" />
+          <Tree.File name="UoBDImage_comparison.png" />
+        </Tree.Folder>
+      </Tree.Folder>
+      <Tree.Folder name="parameter_sweep">
+        <Tree.Folder name="raw_results">
+          <Tree.File name="UoBDImage_gaussian_parameter_sweep.csv" />
+          <Tree.File name="UoBDImage_median_parameter_sweep.csv" />
+        </Tree.Folder>
+        <Tree.File name="UoBDImage_gaussian_parameter_sweep.png" />
+        <Tree.File name="UoBDImage_median_parameter_sweep.png" />
+      </Tree.Folder>
+      <Tree.Folder name="tuned">
+        <Tree.Folder name="gaussian">
+          <Tree.File name="UoBDImage_canny_mag_gaussian.png" />
+          <Tree.File name="UoBDImage_canny_edges_gaussian.png" />
+          <Tree.File name="UoBDImage_tuned_hough_accumulator_gaussian.png" />
+          <Tree.File name="UoBDImage_tuned_hough_lines_overlay_gaussian.png" />
+        </Tree.Folder>
+        <Tree.Folder name="median">
+          <Tree.File name="UoBDImage_canny_mag_median.png" />
+          <Tree.File name="UoBDImage_canny_edges_median.png" />
+          <Tree.File name="UoBDImage_tuned_hough_accumulator_median.png" />
+          <Tree.File name="UoBDImage_tuned_hough_lines_overlay_median.png" />
+        </Tree.Folder>
+        <Tree.Folder name="tuned_findings">
+          <Tree.File name="UoBDImage_tuned_evaluation.txt" />
+          <Tree.File name="UoBDImage_comparison.png" />
+        </Tree.Folder>
+      </Tree.Folder>
+    </Tree.Folder>
+  </Tree.Folder>
+</Tree>
+
+---
+
+## File naming conventions
+
+All image artifacts follow a consistent naming pattern built by `store_artifact`:
+
+```
+{image_name}_{detector}_{type}_{noise_reduction}.png
+```
+
+| Segment | Example values | Description |
+|---|---|---|
+| `image_name` | `image001`, `UoBDImage` | Base filename without extension, derived from the input image path |
+| `detector` | `sobel`, `prewitt`, `laplacian`, `canny`, `hough`, `tuned_hough` | Edge detector or transform used |
+| `type` | `mag`, `edges`, `accumulator` | Artifact type: gradient magnitude, binary edge map, or Hough accumulator |
+| `noise_reduction` | `gaussian`, `median` | Pre-processing filter applied before detection |
+
+**Examples:**
+
+```
+image001_sobel_mag_gaussian.png
+image001_laplacian_edges_median.png
+UoBDImage_canny_edges_gaussian.png
+UoBDImage_hough_accumulator_median.png
+```
+
+Hough overlay images follow a slightly different pattern (written by `store_overlay`) since they embed the noise method in the detector segment:
+
+```
+{image_name}_{detector}_{noise_reduction}.png
+
+# e.g.:
+UoBDImage_hough_lines_overlay_gaussian.png
+UoBDImage_tuned_hough_lines_overlay_median.png
+```
+
+---
+
+## Evaluation table format
+
+Evaluation `.txt` files are written using `tabulate` with `tablefmt="mixed_grid"` and `floatfmt=".4f"`. Each file contains a single table.
+
+<Tabs>
+  <Tab title="Task 1 (baseline and tuned)">
+    Covers Sobel, Prewitt, and Laplacian at the baseline threshold of `90` (baseline files) or the tuned threshold per detector and noise method (tuned files).
+
+    | Column | Type | Description |
+    |---|---|---|
+    | Noise Reduction | str | `Gaussian` or `Median` |
+    | Edge Detection | str | `Sobel`, `Prewitt`, or `Laplacian` |
+    | Threshold | int | Percentile threshold used (baseline: always `90`) |
+    | Threshold (Magnitude) | float | Absolute gradient magnitude at that percentile (`np.percentile(mag, threshold)`) |
+    | Precision | float | Precision score (4 decimal places) |
+    | Recall | float | Recall score (4 decimal places) |
+    | F1-Score | float | F1-score (4 decimal places) |
+
+    The **summary averages** files (`baseline_summary_averages.txt`, `tuned_summary_averages.txt`) use the same columns prefixed with `Avg.` and average the values across all images in the dataset.
+  </Tab>
+  <Tab title="Task 2 (baseline and tuned)">
+    Covers Canny with the baseline parameters `threshold=90, low_ratio=0.6` (baseline files) or the tuned best parameters per noise method (tuned files).
+
+    | Column | Type | Description |
+    |---|---|---|
+    | Noise Reduction | str | `Gaussian` or `Median` |
+    | Edge Detection | str | Always `Canny` |
+    | High Threshold | int | Percentile threshold for the high threshold |
+    | High Threshold (Magnitude) | float | Absolute high threshold value from `canny(return_thresholds=True)` |
+    | Low Ratio | float | Ratio used to compute the low threshold |
+    | Low Threshold (Magnitude) | float | Absolute low threshold value |
+    | Precision | float | Precision score |
+    | Recall | float | Recall score |
+    | F1-Score | float | F1-score |
+
+    Summary averages files use `Avg.`-prefixed versions of each numeric column.
+  </Tab>
+  <Tab title="Task 3 (baseline and tuned)">
+    Covers the full Canny + Hough pipeline applied to `UoBDImage.jpg`. No ground truth is available, so precision/recall/F1 are not reported. Instead, structural metrics from the Hough Transform are used.
+
+    | Column | Type | Description |
+    |---|---|---|
+    | Noise Reduction | str | `Gaussian` or `Median` |
+    | Edge Detection | str | Always `Canny + Hough` |
+    | High Threshold | int | Canny percentile threshold |
+    | High Threshold (Magnitude) | float | Absolute Canny high threshold |
+    | Low Ratio | float | Canny low ratio |
+    | Low Threshold (Magnitude) | float | Absolute Canny low threshold |
+    | Theta Step | float | Angular resolution in degrees |
+    | Rho Step | float | Radial resolution in pixels |
+    | Vote Ratio | float | `vote_threshold_ratio` used in Hough NMS |
+    | NMS Window | int | Hough NMS window size |
+    | Detected Lines | int | Number of lines returned by `hough()` |
+    | Max Vote | int | Maximum cell vote in the accumulator (`accumulator.max()`) |
+  </Tab>
+</Tabs>
+
+---
+
+## CSV data formats
+
+Raw sweep results are stored in the `raw_results/` subdirectory of each sweep folder as `.csv` files.
+
+<Tabs>
+  <Tab title="Threshold sweep (task 1)">
+    Written by `run_task_1`. One CSV per detector + noise method combination, named `{image}_{detector}_{noise}_threshold_sweep.csv`.
+
+    | Column | Type | Description |
+    |---|---|---|
+    | `threshold` | int | Percentile threshold value |
+    | `threshold_magnitude` | float | Absolute magnitude at that percentile |
+    | `precision` | float | Precision score |
+    | `recall` | float | Recall score |
+    | `f1` | float | F1-score |
+
+    Example filename: `image001_sobel_gaussian_threshold_sweep.csv`
+  </Tab>
+  <Tab title="Parameter sweep (task 2)">
+    Written by `run_task_2`. One CSV per noise method, named `{image}_canny_{noise}_parameter_sweep.csv`.
+
+    | Column | Type | Description |
+    |---|---|---|
+    | `high_threshold_percentile` | int | Canny `threshold` percentile |
+    | `high_threshold_magnitude` | float | Absolute high threshold from `canny(return_thresholds=True)` |
+    | `low_ratio` | float | `low_ratio` used |
+    | `low_threshold_magnitude` | float | Absolute low threshold |
+    | `precision` | float | Precision score |
+    | `recall` | float | Recall score |
+    | `f1` | float | F1-score |
+
+    Example filename: `image001_canny_gaussian_parameter_sweep.csv`
+  </Tab>
+  <Tab title="Parameter sweep (task 3)">
+    Written by `run_task_3`. One CSV per noise method, named `{image}_{noise}_parameter_sweep.csv`. Covers two stages: `canny_sweep` (Canny parameter grid with fixed Hough) and `hough_sweep` (Hough parameter grid with best Canny pair fixed).
+
+    | Column | Type | Description |
+    |---|---|---|
+    | `stage` | str | `canny_sweep` or `hough_sweep` |
+    | `high_threshold_percentile` | int | Canny percentile threshold |
+    | `high_threshold_magnitude` | float | Absolute Canny high threshold |
+    | `low_ratio` | float | Canny low ratio |
+    | `low_threshold_magnitude` | float | Absolute Canny low threshold |
+    | `theta_step` | float | Hough angular resolution (degrees) |
+    | `rho_step` | float | Hough radial resolution (pixels) |
+    | `vote_threshold_ratio` | float | Fraction of max vote used for Hough peak threshold |
+    | `nms_window` | int | Hough NMS window size |
+    | `max_lines` | int | Maximum lines returned by `hough()` |
+    | `num_detected_lines` | int | Actual number of lines detected |
+    | `max_accumulator_vote` | int | Maximum vote in the accumulator |
+
+    Example filename: `UoBDImage_gaussian_parameter_sweep.csv`
+  </Tab>
+</Tabs>
+
+---
+
+## Compact comparison plots
+
+Each task produces a single compact multi-image comparison plot at the task root:
+
+| File | Description |
+|---|---|
+| `task_1/task1_all_images_compact_comparison.png` | All dataset images × detectors (Sobel, Prewitt, Laplacian) showing the best tuned edge map per detector |
+| `task_2/task2_all_images_compact_comparison.png` | All dataset images showing the best tuned Canny edge map |
+
+Task 3 does not produce a compact comparison since it operates on a single image. Instead, baseline and tuned comparison plots are stored in `baseline_findings/` and `tuned_findings/` respectively.
+
+<Tip>
+  The compact comparison plots show the best-performing noise reduction method per detector (highest F1-score), making them the most useful starting point for a quick overview of results.
+</Tip>

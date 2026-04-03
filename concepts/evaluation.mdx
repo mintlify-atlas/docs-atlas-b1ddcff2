@@ -1,0 +1,276 @@
+---
+title: 'Evaluation'
+description: 'How detector performance is measured using ground truth edge maps, confusion matrix metrics, and parameter sweeps.'
+keywords: ['evaluation', 'precision', 'recall', 'F1 score', 'confusion matrix', 'threshold sweep', 'parameter sweep', 'ground truth']
+---
+
+Evaluating an edge detector requires a reference to compare against. The dataset provides ground truth edge maps — images where a human annotator has marked the correct edge locations. The evaluation pipeline compares the detector's binary edge prediction against this reference and computes precision, recall, and F1-score.
+
+## Ground truth edge maps
+
+The ground truth files use black edges on a white background. This is the opposite convention from the detector outputs, which use white edges on a black background. The evaluation function handles the inversion:
+
+```python
+# Pixels darker than 0.5 (black / edge pixels) are mapped to 1, and the rest (white / background) to 0
+# This matches the black edges and white background of the provided ground truth edge maps
+# Handles the correct binary mapping since edge maps produced by the detectors have white edges and black backgrounds
+ground_truth = (ground_truth <= 0.5).astype(np.uint8)
+```
+
+Pixels with a normalised value of 0.5 or below (dark) are treated as edge pixels (`1`). All other pixels are background (`0`). This produces a binary ground truth in the same orientation as the detector's binary output.
+
+## Confusion matrix
+
+For each pixel, the predicted label (edge or background) is compared to the ground truth label. This produces four counts:
+
+| | Predicted edge (1) | Predicted background (0) |
+|---|---|---|
+| **Ground truth edge (1)** | True Positive (TP) | False Negative (FN) |
+| **Ground truth background (0)** | False Positive (FP) | True Negative (TN) |
+
+```python
+true_positives  = int(np.sum((prediction == 1) & (ground_truth == 1)))
+false_positives = int(np.sum((prediction == 1) & (ground_truth == 0)))
+false_negatives = int(np.sum((prediction == 0) & (ground_truth == 1)))
+true_negatives  = int(np.sum((prediction == 0) & (ground_truth == 0)))
+```
+
+- **TP**: Edge correctly detected.
+- **FP**: Non-edge incorrectly labelled as edge (noise or over-detection).
+- **FN**: Real edge missed by the detector (under-detection).
+- **TN**: Non-edge correctly identified as background.
+
+## Metrics
+
+### Precision
+
+Precision measures the fraction of predicted edges that are correct:
+
+```
+Precision = TP / (TP + FP)
+```
+
+High precision means few false alarms — when the detector says "edge", it is usually right.
+
+### Recall
+
+Recall measures the fraction of real edges that the detector found:
+
+```
+Recall = TP / (TP + FN)
+```
+
+High recall means few missed edges — the detector catches most of the true boundaries.
+
+### F1-score
+
+F1-score is the harmonic mean of precision and recall, providing a single balanced metric:
+
+```
+F1 = 2 × Precision × Recall / (Precision + Recall)
+```
+
+Because precision and recall trade off against each other (a lower threshold increases recall but reduces precision), F1 is used as the primary criterion for selecting the best threshold or parameter combination.
+
+### Full implementation
+
+```python
+def evaluate_prediction(prediction: np.ndarray, ground_truth: np.ndarray) -> Tuple[float, float, float]:
+    ground_truth = (ground_truth <= 0.5).astype(np.uint8)
+    prediction = prediction.astype(np.uint8)
+
+    true_positives  = int(np.sum((prediction == 1) & (ground_truth == 1)))
+    false_positives = int(np.sum((prediction == 1) & (ground_truth == 0)))
+    false_negatives = int(np.sum((prediction == 0) & (ground_truth == 1)))
+    true_negatives  = int(np.sum((prediction == 0) & (ground_truth == 0)))
+
+    precision = true_positives / (true_positives + false_positives) if (true_positives + false_positives) > 0 else 0.0
+    recall    = true_positives / (true_positives + false_negatives) if (true_positives + false_negatives) > 0 else 0.0
+    f1_score  = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+
+    return precision, recall, f1_score
+```
+
+<Note>
+Each metric guards against division by zero. If both `TP` and `FP` are zero (nothing was predicted as edge), precision is `0.0`. If `precision + recall` is zero, F1 is `0.0`.
+</Note>
+
+---
+
+## Threshold sweep (Sobel, Prewitt, Laplacian)
+
+Gradient-based detectors have a single tunable parameter: the percentile threshold that converts the gradient magnitude image into a binary edge map. A lower threshold retains more edge pixels (higher recall, lower precision); a higher threshold keeps only the strongest responses (lower recall, higher precision).
+
+The threshold sweep evaluates every candidate threshold and returns the full set of metrics for comparison.
+
+### Candidate thresholds
+
+```python
+THRESHOLDS = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+```
+
+These are defined in `task_runners/run_assignment.py` and passed to each task runner.
+
+### Sweep implementation
+
+```python
+def threshold_sweep(
+    edge_detector: Callable[..., Any],
+    image: np.ndarray,
+    ground_truth: np.ndarray,
+    thresholds: List[int]
+) -> List[Dict[str, float]]:
+    """
+    Run an edge detector at several threshold values and return precision, recall, and F1 for each threshold.
+    - this allows "best performance" comparison, i.e. compare each edge detector's performance at the best
+      heuristics for it, rather than a baseline
+    """
+    results = []
+
+    for threshold in thresholds:
+        mag, edges = edge_detector(image, threshold=threshold)
+        precision, recall, f1 = evaluate_prediction(edges, ground_truth)
+
+        threshold_mag = np.percentile(mag, threshold)
+
+        results.append({
+            "threshold": threshold,
+            "threshold_magnitude": threshold_mag,
+            "precision": precision,
+            "recall": recall,
+            "f1": f1
+        })
+
+    return results
+```
+
+`threshold_magnitude` records the actual normalised gradient value at the chosen percentile, which helps interpret what the threshold means in terms of edge strength for that particular image.
+
+### Selecting the best threshold
+
+```python
+def best_threshold(results: List[Dict[str, float]]) -> int:
+    """
+    Select the threshold with the highest F1-score.
+    """
+    best = max(results, key=lambda row: row["f1"])
+    return best["threshold"]
+```
+
+The detector is then re-run with this threshold to produce the tuned edge map and evaluation metrics.
+
+### Output artifacts
+
+Raw sweep results are written to CSV for each image, detector, and noise reduction method:
+
+```
+artifacts/task_1/threshold_sweep/raw_results/{filename}_{detector}_{noise_reduction}_threshold_sweep.csv
+```
+
+Each CSV contains one row per threshold with columns: `threshold`, `threshold_magnitude`, `precision`, `recall`, `f1`.
+
+---
+
+## Parameter sweep (Canny)
+
+Canny has two independently tunable parameters: the percentile threshold and the `low_ratio`. This expands the search space, so a two-dimensional sweep is used instead of a single-axis sweep.
+
+<Info>
+The purpose of the parameter sweep is the same as the threshold sweep — to find the best-performing combination on a per-image basis — but it tests all `(threshold, low_ratio)` pairs rather than threshold values alone.
+</Info>
+
+### Candidate parameters
+
+```python
+THRESHOLDS  = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+LOW_RATIOS  = [0.3, 0.4, 0.5, 0.6, 0.7]
+```
+
+This produces 55 combinations per image per noise reduction method.
+
+### Sweep implementation
+
+```python
+def parameter_sweep(
+    edge_detector: Callable[..., Any],
+    image: np.ndarray,
+    ground_truth: np.ndarray,
+    thresholds: List[int],
+    low_ratios: List[float]
+) -> List[Dict[str, float]]:
+    """
+    Specialised sweep for Canny's wider parameter space compared to other detectors.
+    - Runs the Canny edge detector at several threshold and low ratio values, returning precision, recall,
+      and F1 for each threshold
+    - this allows "best performance" comparison as done by threshold_sweep() without limiting Canny by
+      ignoring one of its parameters (helps keep it apples-to-apples)
+    """
+    results = []
+
+    for threshold in thresholds:
+        for low_ratio in low_ratios:
+            mag, edges, computed_high_threshold, computed_low_threshold = edge_detector(
+                image,
+                threshold=threshold,
+                low_ratio=low_ratio,
+                return_thresholds=True
+            )
+            precision, recall, f1 = evaluate_prediction(edges, ground_truth)
+
+            results.append({
+                "threshold": threshold,
+                "high_threshold": computed_high_threshold,
+                "low_threshold": computed_low_threshold,
+                "low_ratio": low_ratio,
+                "precision": precision,
+                "recall": recall,
+                "f1": f1
+            })
+
+    return results
+```
+
+The `return_thresholds=True` flag causes `canny()` to return the actual computed `high_threshold` and `low_threshold` values (not just the input percentile and ratio), which are recorded in the CSV for analysis.
+
+### Selecting the best parameters
+
+```python
+def best_parameters(results: List[Dict[str, float]]) -> Tuple[int, float]:
+    """
+    Select the parameter pair for Canny with the highest F1-score.
+    """
+    best = max(results, key=lambda row: row["f1"])
+    return best["threshold"], best["low_ratio"]
+```
+
+Returns the `(threshold, low_ratio)` pair with the highest F1-score. The detector is then re-run with these values to produce the tuned edge map.
+
+### Output artifacts
+
+Raw sweep results are written to CSV:
+
+```
+artifacts/task_2/parameter_sweep/raw_results/{filename}_canny_{noise_reduction}_parameter_sweep.csv
+```
+
+Each CSV contains one row per `(threshold, low_ratio)` combination with columns: `threshold`, `high_threshold`, `low_threshold`, `low_ratio`, `precision`, `recall`, `f1`.
+
+---
+
+## Baseline vs. tuned comparison
+
+All detectors are evaluated twice:
+
+- **Baseline**: threshold fixed at the 90th percentile (same for all detectors), `low_ratio=0.6` for Canny.
+- **Tuned**: threshold (and `low_ratio` for Canny) selected by the sweep that maximises F1 for each individual image and noise reduction method.
+
+<Tip>
+Comparing baseline and tuned results shows how much performance improvement comes from parameter selection alone, independent of the choice of detector or noise reduction method.
+</Tip>
+
+Summary tables averaging precision, recall, and F1-score across all images in the dataset are written to:
+
+```
+artifacts/task_1/baseline/baseline_findings/baseline_summary_averages.txt
+artifacts/task_1/tuned/tuned_findings/tuned_summary_averages.txt
+```

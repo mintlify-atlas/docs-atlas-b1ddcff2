@@ -1,80 +1,165 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Clone the repository, install dependencies, configure task flags, and run the full cell detection pipeline."
+keywords: ["setup", "install", "run", "quickstart", "cell detection", "Python"]
 ---
 
-## Get started in three steps
+This guide walks you through cloning the project, creating an isolated Python environment, installing dependencies, and running all three tasks end to end.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+- **Python 3.9 or newer.** Earlier versions are not supported.
+- **Git** to clone the repository.
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  Python 3.9+ is required. Run `python --version` (or `python3 --version` on some systems) to confirm your version before proceeding.
+</Note>
+
+## Setup
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone the repository from GitHub and navigate into the project directory.
+
+    ```bash
+    git clone https://github.com/InfinityDude007/cell-detection.git
+    cd cell-detection
+    ```
+  </Step>
+
+  <Step title="Create a virtual environment">
+    Create a local virtual environment to keep dependencies isolated from your system Python.
+
+    <Tabs>
+      <Tab title="macOS / Linux">
+        ```bash
+        python -m venv .venv
+        source .venv/bin/activate
+        ```
+      </Tab>
+      <Tab title="Windows (CMD)">
+        ```bash
+        python -m venv .venv
+        .venv\Scripts\activate
+        ```
+      </Tab>
+      <Tab title="Windows (PowerShell)">
+        ```bash
+        python -m venv .venv
+        .venv\Scripts\Activate.ps1
+        ```
+      </Tab>
+    </Tabs>
+
+    After activation, your prompt will be prefixed with `(.venv)`.
+  </Step>
+
+  <Step title="Install dependencies">
+    Install all required packages from the pinned `requirements.txt`:
+
+    ```bash
+    pip install -r requirements.txt
+    ```
+
+    This installs numpy, scipy, opencv-python, matplotlib, rich, tabulate, and their transitive dependencies at the exact versions used to produce the original artifacts.
+  </Step>
+</Steps>
+
+## Configure task flags
+
+Before running, open `main.py` and set the boolean flags to control which tasks execute and whether plots are displayed interactively at runtime.
+
+```python main.py
+from task_runners import run_assignment
+
+
+# flags to run specific tasks, set RUN_TASK_# = False to skip it
+RUN_TASK_1 = True
+RUN_TASK_2 = True
+RUN_TASK_3 = True
+
+# config for displaying plots at runtime. set to false to only create and store plots
+SHOW_PLOTS = False
+
+
+run_assignment(RUN_TASK_1, RUN_TASK_2, RUN_TASK_3, SHOW_PLOTS)
+```
+
+| Flag | Type | Effect |
+|---|---|---|
+| `RUN_TASK_1` | `bool` | Run Sobel, Prewitt, and Laplacian detection with threshold sweep and tuned run. |
+| `RUN_TASK_2` | `bool` | Run Canny detection with parameter sweep and tuned run. |
+| `RUN_TASK_3` | `bool` | Run Canny + Hough Transform on `UoBDImage.jpg`. |
+| `SHOW_PLOTS` | `bool` | When `True`, display each plot in a window at runtime. When `False`, plots are only saved to disk. |
+
+<Tip>
+  Set `SHOW_PLOTS = False` for unattended runs or when running on a headless server. All plots are always written to `artifacts/` regardless of this flag.
+</Tip>
+
+## Run the project
+
+With your virtual environment active and flags configured, run:
+
+```bash
+python main.py
+```
+
+The pipeline will print progress to the terminal using rich-formatted output and progress bars as it moves through preprocessing, baseline runs, sweeps, and tuned runs for each enabled task.
+
+## What to expect
+
+When the pipeline starts, you will see a preprocessing stage that loads all `.bmp` images from `dataset/cells/` (matching each image to its ground truth edge map) and `UoBDImage.jpg` for Task 3. Output directories are created automatically:
+
+```
+artifacts/
+  task_1/
+  task_2/
+  task_3/
+```
+
+Each task runner then proceeds in three phases: a **baseline** run with default parameters, a **sweep** that iterates over candidate thresholds or parameter combinations, and a **tuned** run using the best-found configuration.
+
+<Warning>
+  The threshold and parameter sweeps are computationally intensive. Each sweep takes approximately **400 seconds (around 6 minutes)**. Running all three tasks back to back will take well over 20 minutes. Plan accordingly.
+</Warning>
+
+## Artifact directory structure
+
+All generated outputs are placed under `artifacts/`. The structure mirrors the three tasks:
+
+```
+artifacts/
+├── task_1/
+│   ├── task_1_all_images_compact_comparison.png
+│   ├── baseline/
+│   │   └── <image_name>/
+│   │       ├── baseline_findings/
+│   │       ├── gaussian/
+│   │       └── median/
+│   ├── threshold_sweep/
+│   │   ├── raw_results/   ← CSVs with sweep metric data
+│   │   └── *.png          ← sweep performance plots
+│   └── tuned/
+│       └── <image_name>/
+│           ├── tuned_findings/
+│           ├── gaussian/
+│           └── median/
+├── task_2/
+│   └── ...                ← same structure as task_1, with parameter_sweep/ instead
+└── task_3/
+    ├── baseline/          ← no per-image sub-directories (single image)
+    ├── parameter_sweep/
+    └── tuned/
+```
+
+| Folder | Contents |
+|---|---|
+| `baseline/` | Outputs from the default-parameter run, separated by image and preprocessing filter. |
+| `threshold_sweep/` or `parameter_sweep/` | Performance plots showing metric change across the sweep range, plus a `raw_results/` sub-directory of source CSVs. |
+| `tuned/` | Outputs regenerated with the best parameters found during the sweep. |
+| `*_findings/` | Summary tables and per-detector performance plots for baseline or tuned runs. |
+| `gaussian/` and `median/` | Edge detector outputs separated by the preprocessing filter applied. |
+
+<Note>
+  Task 3 uses only a single image (`UoBDImage.jpg`), so `baseline/` and `tuned/` do not contain per-image sub-directories.
 </Note>

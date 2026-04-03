@@ -1,0 +1,291 @@
+---
+title: "Task 1: Gradient detectors"
+description: "Apply Sobel, Prewitt, and Laplacian edge detectors to the HEp-2 dataset with baseline and tuned evaluation."
+---
+
+## Overview
+
+Task 1 applies three first- and second-order gradient detectors — **Sobel**, **Prewitt**, and **Laplacian** — to the 3-image HEp-2 cell dataset. Each image is evaluated twice:
+
+1. **Baseline run** — all detectors use the same threshold percentile (`threshold=90`) so that results are comparable on equal footing.
+2. **Tuned run** — a threshold sweep finds the per-image, per-detector, per-noise-method threshold that maximises F1-score.
+
+The entry point is:
+
+```python
+run_task_1(dir: str, dataset_records: List[Dict], show_plt: bool, thresholds: List[int])
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `dir` | Root output path (e.g. `artifacts/task_1`) |
+| `dataset_records` | Pre-processed image records from `run_assignment` |
+| `show_plt` | Show matplotlib figures interactively at runtime |
+| `thresholds` | List of percentile values used in the threshold sweep |
+
+The global threshold list used across all tasks is defined in `run_assignment.py`:
+
+```python
+THRESHOLDS = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+```
+
+---
+
+## Detectors
+
+<Tabs>
+  <Tab title="Sobel">
+    Sobel uses two 3×3 kernels with centre-weighted rows/columns. The central weight of `2` provides mild smoothing, making Sobel more noise-tolerant than Prewitt.
+
+    ```python
+    # edge_detectors/sobel.py
+    kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  2,  1], [ 0,  0,  0],[-1, -2, -1]], dtype=np.float32)
+
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+
+    strength_map = np.sqrt((gx * gx) + (gy * gy))
+    gradient_magnitude = minmax_normalisation(strength_map)
+    edge_map = threshold_percentile(gradient_magnitude, percentile=threshold)
+    ```
+
+    **Signature:** `sobel(image: np.ndarray, threshold: int = 90) -> Tuple[np.ndarray, np.ndarray]`
+  </Tab>
+  <Tab title="Prewitt">
+    Prewitt uses uniform-weight 3×3 kernels. Without centre weighting, Prewitt is more sensitive to noise than Sobel but shares the same gradient magnitude formula.
+
+    ```python
+    # edge_detectors/prewitt.py
+    kx = np.array([[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  1,  1], [ 0,  0,  0], [-1, -1, -1]], dtype=np.float32)
+
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+
+    strength_map = np.sqrt((gx * gx) + (gy * gy))
+    gradient_magnitude = minmax_normalisation(strength_map)
+    edges = threshold_percentile(gradient_magnitude, percentile=threshold)
+    ```
+
+    **Signature:** `prewitt(image: np.ndarray, threshold: int = 90) -> Tuple[np.ndarray, np.ndarray]`
+  </Tab>
+  <Tab title="Laplacian">
+    Laplacian uses a single 8-neighbour 3×3 kernel, capturing diagonal changes that the directional gradient detectors miss. It is second-order and more noise-sensitive. Pre-smoothing is handled externally (Gaussian or Median) rather than inside the function.
+
+    ```python
+    # edge_detectors/laplacian.py
+    k = np.array([[1,  1,  1], [1, -8,  1], [1,  1,  1]], dtype=np.float32)
+
+    laplacian_gradient = ndimage.convolve(image, k, mode="reflect")
+    absolute_laplacian = np.abs(laplacian_gradient)
+    normalised_laplacian = minmax_normalisation(absolute_laplacian)
+    edges = threshold_percentile(normalised_laplacian, percentile=threshold)
+    ```
+
+    **Signature:** `laplacian(image: np.ndarray, threshold: int = 90) -> Tuple[np.ndarray, np.ndarray]`
+
+    <Note>
+      All three detectors use `scipy.ndimage.convolve` in `reflect` mode, which mirrors border pixels into the kernel when it extends beyond the image boundary. This avoids the artefacts that zero-padding can introduce at image edges.
+    </Note>
+  </Tab>
+</Tabs>
+
+Each detector returns two arrays:
+- **gradient magnitude** — a `float32` image in `[0, 1]` showing edge strength
+- **edge map** — a binary `uint8` map retaining only pixels above the threshold percentile
+
+---
+
+## Pipeline
+
+<Steps>
+  <Step title="Pre-processing">
+    `run_assignment.py` builds `dataset_records` before calling `run_task_1`. Each record contains the raw greyscale image, Gaussian-denoised and Median-denoised variants, and the ground-truth edge map.
+
+    ```python
+    dataset_records.append({
+        "filename": filename,
+        "raw": raw,
+        "gaussian": remove_noise(raw, method="gaussian", ksize=5, sigma=1.4),
+        "median": remove_noise(raw, method="median", ksize=5),
+        "ground_truth": ground_truth,
+        "ground_truth_name": ...,
+    })
+    ```
+  </Step>
+
+  <Step title="Baseline detection (threshold = 90)">
+    All six detector × noise-method combinations are run with the default `threshold=90`. Using the same threshold for every detector is what makes this an **apples-to-apples** comparison — no detector gets an unfair advantage from a hand-picked cutoff.
+
+    ```python
+    # task_runners/run_task_1.py  (lines 45–51)
+    sobel_mag_gaussian, sobel_edges_gaussian = sobel(processed_image_gaussian)
+    prewitt_mag_gaussian, prewitt_edges_gaussian = prewitt(processed_image_gaussian)
+    laplacian_mag_gaussian, laplacian_edges_gaussian = laplacian(processed_image_gaussian)
+
+    sobel_mag_median, sobel_edges_median = sobel(processed_image_median)
+    prewitt_mag_median, prewitt_edges_median = prewitt(processed_image_median)
+    laplacian_mag_median, laplacian_edges_median = laplacian(processed_image_median)
+    ```
+
+    Magnitude and edge images are stored under `artifacts/task_1/baseline/<image>/gaussian/` and `.../median/`.
+  </Step>
+
+  <Step title="Baseline evaluation">
+    `evaluate_prediction()` computes **precision**, **recall**, and **F1-score** for each combination by comparing the predicted edge map against the ground truth.
+
+    ```python
+    sobel_gaussian_precision, sobel_gaussian_recall, sobel_gaussian_f1 = evaluate_prediction(sobel_edges_gaussian, ground_truth)
+    prewitt_gaussian_precision, prewitt_gaussian_recall, prewitt_gaussian_f1 = evaluate_prediction(prewitt_edges_gaussian, ground_truth)
+    laplacian_gaussian_precision, laplacian_gaussian_recall, laplacian_gaussian_f1 = evaluate_prediction(laplacian_edges_gaussian, ground_truth)
+    ```
+
+    A formatted evaluation table is written to `baseline_findings/<image>_evaluation.txt` and a 4×4 comparison figure to `baseline_findings/<image>_comparison.png`.
+  </Step>
+
+  <Step title="Threshold sweep">
+    For each detector and noise method, `threshold_sweep()` runs the detector at every value in `THRESHOLDS` and collects metrics. `best_threshold()` then selects the entry with the highest F1-score.
+
+    ```python
+    # task_runners/run_task_1.py  (lines 226–238)
+    sobel_sweep_gaussian = threshold_sweep(sobel, processed_image_gaussian, ground_truth, thresholds)
+    prewitt_sweep_gaussian = threshold_sweep(prewitt, processed_image_gaussian, ground_truth, thresholds)
+    laplacian_sweep_gaussian = threshold_sweep(laplacian, processed_image_gaussian, ground_truth, thresholds)
+    sobel_best_threshold_gaussian = best_threshold(sobel_sweep_gaussian)
+    prewitt_best_threshold_gaussian = best_threshold(prewitt_sweep_gaussian)
+    laplacian_best_threshold_gaussian = best_threshold(laplacian_sweep_gaussian)
+
+    sobel_sweep_median = threshold_sweep(sobel, processed_image_median, ground_truth, thresholds)
+    prewitt_sweep_median = threshold_sweep(prewitt, processed_image_median, ground_truth, thresholds)
+    laplacian_sweep_median = threshold_sweep(laplacian, processed_image_median, ground_truth, thresholds)
+    sobel_best_threshold_median = best_threshold(sobel_sweep_median)
+    prewitt_best_threshold_median = best_threshold(prewitt_sweep_median)
+    laplacian_best_threshold_median = best_threshold(laplacian_sweep_median)
+    ```
+
+    Raw results are saved as CSV files and F1 vs. threshold plots (one per noise method, per image) are written to `artifacts/task_1/threshold_sweep/`.
+  </Step>
+
+  <Step title="Tuned detection">
+    Each detector is re-run with the optimal threshold discovered in the sweep. The tuned threshold is passed explicitly via the `threshold=` keyword argument.
+
+    ```python
+    # task_runners/run_task_1.py  (lines 296–302)
+    tuned_sobel_mag_gaussian, tuned_sobel_edges_gaussian = sobel(processed_image_gaussian, threshold=sobel_best_threshold_gaussian)
+    tuned_prewitt_mag_gaussian, tuned_prewitt_edges_gaussian = prewitt(processed_image_gaussian, threshold=prewitt_best_threshold_gaussian)
+    tuned_laplacian_mag_gaussian, tuned_laplacian_edges_gaussian = laplacian(processed_image_gaussian, threshold=laplacian_best_threshold_gaussian)
+
+    tuned_sobel_mag_median, tuned_sobel_edges_median = sobel(processed_image_median, threshold=sobel_best_threshold_median)
+    tuned_prewitt_mag_median, tuned_prewitt_edges_median = prewitt(processed_image_median, threshold=prewitt_best_threshold_median)
+    tuned_laplacian_mag_median, tuned_laplacian_edges_median = laplacian(processed_image_median, threshold=laplacian_best_threshold_median)
+    ```
+
+    Tuned artifacts are stored under `artifacts/task_1/tuned/<image>/gaussian/` and `.../median/`.
+  </Step>
+
+  <Step title="Tuned evaluation and summary">
+    The same `evaluate_prediction()` call is repeated for all tuned outputs. Per-image tuned tables go to `tuned_findings/<image>_tuned_evaluation.txt`.
+
+    After all images are processed, metrics are grouped by `(Noise Reduction, Edge Detection)` and averaged across the 3 images:
+
+    ```python
+    baseline_average_data["Avg. F1-Score"].append(np.mean(vals["F1-Score"]))
+    ```
+
+    Summary averages are written to:
+    - `baseline_findings/baseline_summary_averages.txt`
+    - `tuned_findings/tuned_summary_averages.txt`
+
+    A compact all-images comparison strip is saved to `artifacts/task_1/task1_all_images_compact_comparison.png`.
+  </Step>
+</Steps>
+
+---
+
+## Artifact directory structure
+
+<Accordion title="artifacts/task_1/ layout">
+```
+artifacts/task_1/
+├── baseline/
+│   ├── <image>/
+│   │   ├── gaussian/
+│   │   │   ├── <image>_sobel_mag_gaussian.png
+│   │   │   ├── <image>_sobel_edges_gaussian.png
+│   │   │   ├── <image>_prewitt_mag_gaussian.png
+│   │   │   ├── <image>_prewitt_edges_gaussian.png
+│   │   │   ├── <image>_laplacian_mag_gaussian.png
+│   │   │   └── <image>_laplacian_edges_gaussian.png
+│   │   └── median/
+│   │       └── (same files, _median suffix)
+│   └── baseline_findings/
+│       ├── <image>_evaluation.txt
+│       ├── <image>_comparison.png
+│       └── baseline_summary_averages.txt
+├── threshold_sweep/
+│   ├── <image>_threshold_vs_f1_gaussian.png
+│   ├── <image>_threshold_vs_f1_median.png
+│   └── raw_results/
+│       ├── <image>_sobel_gaussian_threshold_sweep.csv
+│       ├── <image>_prewitt_gaussian_threshold_sweep.csv
+│       └── ...
+├── tuned/
+│   ├── <image>/
+│   │   ├── gaussian/
+│   │   └── median/
+│   └── tuned_findings/
+│       ├── <image>_tuned_evaluation.txt
+│       ├── <image>_comparison.png
+│       └── tuned_summary_averages.txt
+└── task1_all_images_compact_comparison.png
+```
+</Accordion>
+
+---
+
+## Evaluation metrics
+
+Precision, recall, and F1-score are computed by comparing each predicted binary edge map pixel-for-pixel against the corresponding ground-truth edge map. The ground-truth files in the dataset carry `"edges"` in their filename and are matched to their source image automatically in `run_assignment.py`.
+
+<Tip>
+  The threshold percentile is applied to the **normalised** gradient magnitude — i.e. to values in `[0, 1]` — not to raw pixel intensities. A percentile of `90` keeps the top 10% of the strongest normalised gradient responses as edge pixels.
+</Tip>
+
+<Info>
+  The Laplacian kernel was initially tested at a stricter 95th-percentile threshold because its single-kernel 8-neighbour design amplifies noise. After evaluation, `threshold=90` was retained for all detectors to preserve the fairness of baseline comparisons, and the tuned sweep recovers the optimal per-image value.
+</Info>
+
+---
+
+## Summary tables
+
+Both summary tables average metrics over all 3 HEp-2 images.
+
+<Tabs>
+  <Tab title="Baseline averages (threshold = 90)">
+    Columns: `Noise Reduction | Edge Detection | Avg. Threshold | Avg. Threshold (Magnitude) | Avg. Precision | Avg. Recall | Avg. F1-Score`
+
+    Saved to: `artifacts/task_1/baseline/baseline_findings/baseline_summary_averages.txt`
+  </Tab>
+  <Tab title="Tuned averages">
+    Columns: `Noise Reduction | Edge Detection | Avg. Threshold | Avg. Threshold (Magnitude) | Avg. Precision | Avg. Recall | Avg. F1-Score`
+
+    Each row uses the best threshold selected by `best_threshold()` for that detector × noise combination.
+
+    Saved to: `artifacts/task_1/tuned/tuned_findings/tuned_summary_averages.txt`
+  </Tab>
+</Tabs>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Task 2: Canny" href="/tasks/task-2-canny">
+    Canny edge detection with dual-parameter sweep — compares against the gradient detectors from this task.
+  </Card>
+  <Card title="Task 3: Hough Transform" href="/tasks/task-3-hough-transform">
+    Canny + Hough line detection pipeline applied to UoBDImage.jpg.
+  </Card>
+</CardGroup>

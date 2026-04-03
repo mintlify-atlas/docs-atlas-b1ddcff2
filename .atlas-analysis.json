@@ -1,0 +1,74 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Cell Detection",
+  "projectDescription": "A Python computer vision project implementing and evaluating classical edge detection algorithms (Sobel, Prewitt, Laplacian, Canny) and Hough Transform line detection on HEp-2 cell microscopy images.",
+  "theme": "palm",
+  "primaryColor": "#2D7DD2",
+  "lightColor": "#E8F4FD",
+  "darkColor": "#1A4A7A",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/preprocessing",
+              "concepts/edge-detection",
+              "concepts/evaluation"
+            ]
+          },
+          {
+            "group": "Tasks",
+            "pages": [
+              "tasks/task-1-gradient-detectors",
+              "tasks/task-2-canny",
+              "tasks/task-3-hough-transform"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/edge-detectors",
+              "reference/utils",
+              "reference/artifacts"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Manual implementations of Sobel, Prewitt, Laplacian, and Canny edge detectors from scratch using NumPy and SciPy",
+    "Hough Transform line detection pipeline built on top of Canny edge maps",
+    "Gaussian and Median noise reduction preprocessing with comparison",
+    "Automated threshold and parameter sweeps to find optimal detector settings per image",
+    "Quantitative evaluation using precision, recall, and F1-score against ground truth edge maps",
+    "Artifact generation: edge maps, gradient magnitude images, accumulator plots, and comparison figures",
+    "Rich CLI progress output using the Rich library"
+  ],
+  "publicApiSurface": [
+    "sobel(image, threshold=90) -> (gradient_magnitude, edge_map)",
+    "prewitt(image, threshold=90) -> (gradient_magnitude, edge_map)",
+    "laplacian(image, threshold=90) -> (gradient_magnitude, edge_map)",
+    "canny(image, threshold=90, low_ratio=0.6, return_thresholds=False) -> (suppressed_magnitude, edge_map[, high_threshold, low_threshold])",
+    "hough(edge_map, theta_step=1.0, rho_step=1.0, vote_threshold_ratio=0.4, nms_window=5, max_lines=20) -> (accumulator, rhos, thetas, lines)",
+    "hough_lines(image, lines, line_colour=(255,0,0), thickness=2) -> overlay_rgb",
+    "read_greyscale(path) -> np.ndarray",
+    "remove_noise(image, method, ksize, sigma=1.4) -> np.ndarray",
+    "evaluate_prediction(prediction, ground_truth) -> (precision, recall, f1_score)",
+    "threshold_sweep(edge_detector, image, ground_truth, thresholds) -> List[Dict]",
+    "parameter_sweep(edge_detector, image, ground_truth, thresholds, low_ratios) -> List[Dict]",
+    "best_threshold(results) -> int",
+    "best_parameters(results) -> (threshold, low_ratio)",
+    "run_assignment(task_1, task_2, task_3, show_plt=False) -> None"
+  ]
+}

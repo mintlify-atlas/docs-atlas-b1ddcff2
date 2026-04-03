@@ -1,0 +1,327 @@
+---
+title: "Task 2: Canny edge detection"
+description: "Apply Canny edge detection to the HEp-2 dataset with dual-parameter tuning and comparison against gradient detectors."
+---
+
+## Overview
+
+Task 2 applies the **Canny** edge detector to the same 3-image HEp-2 dataset used in Task 1. Unlike the single-threshold gradient detectors, Canny operates over a two-dimensional parameter space: a **high threshold percentile** and a **low ratio**. Evaluation follows the same two-phase structure:
+
+1. **Baseline run** — `threshold=90`, `low_ratio=0.6` across all images, matching the starting point from Task 1.
+2. **Tuned run** — a full `threshold × low_ratio` parameter sweep identifies the highest-F1 combination per image per noise method.
+
+The entry point is:
+
+```python
+run_task_2(
+    dir: str,
+    dataset_records: List[Dict],
+    show_plt: bool,
+    thresholds: List[int],
+    low_ratios: List[float]
+)
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `dir` | Root output path (e.g. `artifacts/task_2`) |
+| `dataset_records` | Pre-processed image records from `run_assignment` |
+| `show_plt` | Show matplotlib figures interactively at runtime |
+| `thresholds` | High-threshold percentile values for the parameter sweep |
+| `low_ratios` | Low-ratio values for the parameter sweep |
+
+Global parameter lists used across all tasks:
+
+```python
+# task_runners/run_assignment.py
+THRESHOLDS = [80, 82, 84, 85, 88, 90, 92, 94, 95, 98, 99]
+LOW_RATIOS  = [0.3, 0.4, 0.5, 0.6, 0.7]
+```
+
+---
+
+## The Canny pipeline
+
+The manual implementation in `edge_detectors/canny.py` runs five stages internally:
+
+<Steps>
+  <Step title="Gradient computation (Sobel)">
+    Sobel kernels compute horizontal and vertical gradients `Gx` and `Gy`, then magnitude `M` and direction `θ` are derived.
+
+    ```python
+    # edge_detectors/canny.py  (lines 172–181)
+    kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
+    ky = np.array([[ 1,  2,  1], [ 0,  0,  0],[-1, -2, -1]], dtype=np.float32)
+
+    gx = ndimage.convolve(image, kx, mode="reflect")
+    gy = ndimage.convolve(image, ky, mode="reflect")
+
+    magnitude = np.sqrt((gx * gx) + (gy * gy))
+    direction = np.rad2deg(np.arctan2(gy, gx)).astype(np.float32)
+    ```
+  </Step>
+
+  <Step title="Non-Maximum Suppression (NMS)">
+    `_nms()` thins edges to one-pixel width by comparing each pixel against its two neighbours along the gradient direction. Pixels that are not a local maximum in their orientation bin are suppressed to `0`.
+
+    The gradient angle is mapped to one of four orientation bins (0°, 45°, 90°, 135°), and the relevant pair of neighbours is compared:
+
+    ```python
+    # edge_detectors/canny.py  (lines 87–108)
+    # horizontal (0 deg)
+    if (-22.5 <= orientation < 22.5) or (157.5 <= orientation < 180) or (-180 <= orientation < -157.5):
+        neighbour_1 = magnitude[y, x + 1]
+        neighbour_2 = magnitude[y, x - 1]
+    # diagonal (45 deg)
+    elif (22.5 <= orientation < 67.5) or (-157.5 <= orientation < -112.5):
+        neighbour_1 = magnitude[y + 1, x - 1]
+        neighbour_2 = magnitude[y - 1, x + 1]
+    # vertical (90 deg)
+    elif (67.5 <= orientation < 112.5) or (-112.5 <= orientation < -67.5):
+        neighbour_1 = magnitude[y + 1, x]
+        neighbour_2 = magnitude[y - 1, x]
+    # diagonal (135 deg)
+    else:
+        neighbour_1 = magnitude[y - 1, x - 1]
+        neighbour_2 = magnitude[y + 1, x + 1]
+
+    if magnitude[y, x] >= neighbour_1 and magnitude[y, x] >= neighbour_2:
+        suppressed_edges[y, x] = magnitude[y, x]
+    ```
+  </Step>
+
+  <Step title="Double thresholding">
+    The high threshold is computed as a percentile of the suppressed magnitudes. The low threshold is then derived as a fixed ratio of the high threshold — making both thresholds adaptive to the image.
+
+    ```python
+    # edge_detectors/canny.py  (lines 188–193)
+    high_threshold = np.percentile(suppressed, threshold)
+    low_threshold = low_ratio * high_threshold
+
+    high_mask = suppressed >= high_threshold
+    low_mask = (suppressed >= low_threshold) & (suppressed < high_threshold)
+    ```
+
+    <Info>
+      A `low_ratio` of `0.6` is the baseline. It sets the low threshold at 60% of the high threshold, which provides a reasonable balance between keeping connected weak edges and suppressing noise. The parameter sweep explores values from `0.3` to `0.7`.
+    </Info>
+  </Step>
+
+  <Step title="Hysteresis">
+    `_hysteresis()` keeps weak edges only if they are 8-connected to a strong edge. Starting from all strong-edge pixels, it iteratively dilates into neighbouring weak-edge pixels until no new pixels can be added.
+
+    ```python
+    # edge_detectors/canny.py  (lines 139–160)
+    strong_edges = high_mask.astype(bool)
+    weak_edges = low_mask.astype(bool)
+    structure = np.ones((3, 3), dtype=bool)
+
+    grown_edges = strong_edges.copy()
+    while True:
+        connected = ndimage.binary_dilation(grown_edges, structure=structure) & weak_edges
+        updated_grown_edges = grown_edges | connected
+        if np.array_equal(updated_grown_edges, grown_edges):
+            break
+        grown_edges = updated_grown_edges
+
+    return grown_edges.astype(np.uint8)
+    ```
+  </Step>
+</Steps>
+
+**Signature:**
+
+```python
+canny(
+    image: np.ndarray,
+    threshold: int = 90,
+    low_ratio: float = 0.6,
+    return_thresholds: bool = False
+) -> Tuple[np.ndarray, np.ndarray] | Tuple[np.ndarray, np.ndarray, float, float]
+```
+
+When `return_thresholds=True`, the function returns `(suppressed_magnitude, edges, high_threshold, low_threshold)`. Task 2 always calls Canny with this flag set so the actual magnitude threshold values can be reported.
+
+---
+
+## Task pipeline
+
+<Steps>
+  <Step title="Baseline detection (threshold=90, low_ratio=0.6)">
+    Canny is called for both noise methods with default parameters and `return_thresholds=True`:
+
+    ```python
+    # task_runners/run_task_2.py  (lines 45–52)
+    canny_mag_gaussian, canny_edges_gaussian, high_threshold_gaussian, low_threshold_gaussian = canny(
+        processed_image_gaussian,
+        return_thresholds=True
+    )
+    canny_mag_median, canny_edges_median, high_threshold_median, low_threshold_median = canny(
+        processed_image_median,
+        return_thresholds=True
+    )
+    ```
+
+    Magnitude and edge images are stored under `artifacts/task_2/baseline/<image>/gaussian/` and `.../median/`.
+  </Step>
+
+  <Step title="Baseline evaluation">
+    `evaluate_prediction()` computes precision, recall, and F1-score against the ground truth. The evaluation table records both the percentile value and the actual magnitude threshold so results are fully reproducible.
+
+    ```python
+    canny_gaussian_precision, canny_gaussian_recall, canny_gaussian_f1 = evaluate_prediction(canny_edges_gaussian, ground_truth)
+    canny_median_precision, canny_median_recall, canny_median_f1 = evaluate_prediction(canny_edges_median, ground_truth)
+    ```
+
+    Per-image tables are saved to `baseline_findings/<image>_evaluation.txt` and comparison figures to `baseline_findings/<image>_comparison.png`.
+  </Step>
+
+  <Step title="Parameter sweep (threshold × low_ratio)">
+    `parameter_sweep()` exhaustively tests all combinations of `THRESHOLDS × LOW_RATIOS` for each noise method:
+
+    ```python
+    # task_runners/run_task_2.py  (lines 172–175)
+    canny_sweep_gaussian = parameter_sweep(canny, processed_image_gaussian, ground_truth, thresholds, low_ratios)
+    canny_sweep_median   = parameter_sweep(canny, processed_image_median,   ground_truth, thresholds, low_ratios)
+    canny_best_parameters_gaussian = best_parameters(canny_sweep_gaussian)
+    canny_best_parameters_median   = best_parameters(canny_sweep_median)
+    ```
+
+    Each CSV row in the sweep results records `high_threshold_percentile`, `high_threshold_magnitude`, `low_ratio`, `low_threshold_magnitude`, `precision`, `recall`, and `f1`.
+
+    The F1 vs. parameter sweep plot (x-axis: `Hp / Hm / ratio / Lm` combination label, y-axis: F1-score) is saved to `artifacts/task_2/parameter_sweep/<image>_parameter_sweep.png`.
+  </Step>
+
+  <Step title="Tuned detection">
+    `best_parameters()` returns the `(threshold, low_ratio)` pair with the highest F1. Canny is re-run with those values:
+
+    ```python
+    # task_runners/run_task_2.py  (lines 238–249)
+    tuned_canny_mag_gaussian, tuned_canny_edges_gaussian, tuned_high_threshold_gaussian, tuned_low_threshold_gaussian = canny(
+        processed_image_gaussian,
+        threshold=canny_best_parameters_gaussian[0],
+        low_ratio=canny_best_parameters_gaussian[1],
+        return_thresholds=True
+    )
+    tuned_canny_mag_median, tuned_canny_edges_median, tuned_high_threshold_median, tuned_low_threshold_median = canny(
+        processed_image_median,
+        threshold=canny_best_parameters_median[0],
+        low_ratio=canny_best_parameters_median[1],
+        return_thresholds=True
+    )
+    ```
+
+    Tuned artifacts are stored under `artifacts/task_2/tuned/<image>/gaussian/` and `.../median/`.
+  </Step>
+
+  <Step title="Tuned evaluation and summary">
+    Evaluation tables and comparison figures are produced for the tuned outputs and saved to `tuned_findings/`. After all images are processed, metrics are averaged across the 3 images and written to:
+
+    - `baseline_findings/baseline_summary_averages.txt`
+    - `tuned_findings/tuned_summary_averages.txt`
+
+    A compact strip showing all images side-by-side is saved to `artifacts/task_2/task2_all_images_compact_comparison.png`.
+  </Step>
+</Steps>
+
+---
+
+## Artifact directory structure
+
+<Accordion title="artifacts/task_2/ layout">
+```
+artifacts/task_2/
+├── baseline/
+│   ├── <image>/
+│   │   ├── gaussian/
+│   │   │   ├── <image>_canny_mag_gaussian.png
+│   │   │   └── <image>_canny_edges_gaussian.png
+│   │   └── median/
+│   │       ├── <image>_canny_mag_median.png
+│   │       └── <image>_canny_edges_median.png
+│   └── baseline_findings/
+│       ├── <image>_evaluation.txt
+│       ├── <image>_comparison.png
+│       └── baseline_summary_averages.txt
+├── parameter_sweep/
+│   ├── <image>_parameter_sweep.png
+│   └── raw_results/
+│       ├── <image>_canny_gaussian_parameter_sweep.csv
+│       └── <image>_canny_median_parameter_sweep.csv
+├── tuned/
+│   ├── <image>/
+│   │   ├── gaussian/
+│   │   └── median/
+│   └── tuned_findings/
+│       ├── <image>_tuned_evaluation.txt
+│       ├── <image>_comparison.png
+│       └── tuned_summary_averages.txt
+└── task2_all_images_compact_comparison.png
+```
+</Accordion>
+
+---
+
+## Evaluation metrics
+
+The evaluation table columns for Task 2 extend the Task 1 columns by splitting the threshold into its two components:
+
+| Column | Description |
+|--------|-------------|
+| `High Threshold` | Percentile value (e.g. `90`) |
+| `High Threshold (Magnitude)` | Actual pixel-value cutoff derived from `np.percentile` |
+| `Low Ratio` | Multiplier applied to the high threshold (e.g. `0.6`) |
+| `Low Threshold (Magnitude)` | Resulting low cutoff = `low_ratio × high_threshold_magnitude` |
+| `Precision` | TP / (TP + FP) |
+| `Recall` | TP / (TP + FN) |
+| `F1-Score` | Harmonic mean of precision and recall |
+
+<Tip>
+  Because the low threshold is derived as a ratio of the high threshold, changing the high percentile also shifts the low threshold. This makes `low_ratio` and `threshold` co-dependent, and both must be swept together to find the true optimum — which is why `parameter_sweep()` covers the full grid rather than tuning each independently.
+</Tip>
+
+---
+
+## Comparison with gradient detectors
+
+Task 2 results feed into the same 3-image average summary format used in Task 1, allowing direct comparison of Canny's F1-score against Sobel, Prewitt, and Laplacian at both baseline and tuned settings.
+
+Key differences from the gradient detectors:
+
+- Canny produces **thinner**, more precisely localised edges via NMS, whereas Sobel/Prewitt/Laplacian produce raw gradient magnitudes that are simply thresholded.
+- Canny's **hysteresis** removes isolated weak responses that would otherwise count as false positives in the gradient detectors.
+- Canny requires tuning **two parameters** instead of one, making the search space `len(THRESHOLDS) × len(LOW_RATIOS) = 55` combinations per noise method, compared to 11 for the gradient detectors.
+
+<Warning>
+  Pre-smoothing for Canny is applied externally (Gaussian or Median) in the same way as the gradient detectors. The Canny implementation does not apply an internal Gaussian filter — the smoothed image is passed directly. This keeps the comparison consistent across all detectors.
+</Warning>
+
+---
+
+## Summary tables
+
+<Tabs>
+  <Tab title="Baseline averages (threshold=90, low_ratio=0.6)">
+    Columns: `Noise Reduction | Edge Detection | Avg. High Threshold | Avg. High Threshold (Magnitude) | Avg. Low Ratio | Avg. Low Threshold (Magnitude) | Avg. Precision | Avg. Recall | Avg. F1-Score`
+
+    Saved to: `artifacts/task_2/baseline/baseline_findings/baseline_summary_averages.txt`
+  </Tab>
+  <Tab title="Tuned averages">
+    Same columns as baseline, but each row uses the per-image best `(threshold, low_ratio)` pair selected by `best_parameters()`.
+
+    Saved to: `artifacts/task_2/tuned/tuned_findings/tuned_summary_averages.txt`
+  </Tab>
+</Tabs>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Task 1: Gradient detectors" href="/tasks/task-1-gradient-detectors">
+    Sobel, Prewitt, and Laplacian with single-threshold sweep — the baseline that Task 2 is compared against.
+  </Card>
+  <Card title="Task 3: Hough Transform" href="/tasks/task-3-hough-transform">
+    Uses the same Canny implementation as a preprocessing stage for Hough line detection.
+  </Card>
+</CardGroup>

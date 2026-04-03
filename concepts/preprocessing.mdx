@@ -1,0 +1,127 @@
+---
+title: 'Preprocessing'
+description: 'How images are loaded, normalised, and denoised before edge detection.'
+keywords: ['preprocessing', 'grayscale', 'noise reduction', 'gaussian blur', 'median blur', 'image normalisation']
+---
+
+Raw cell images contain sensor noise and intensity variations that interfere with edge detection. Gradient-based detectors respond to any sharp change in pixel intensity — including noise — so reducing noise before applying an edge detector is critical for producing clean, accurate edge maps.
+
+The preprocessing pipeline has two stages:
+
+1. **Load and normalise** the image to a float32 grayscale array scaled to `[0, 1]`.
+2. **Denoise** the normalised image using either Gaussian or Median blur.
+
+## Reading and normalising the image
+
+`read_greyscale` in `utils/image_utils.py` reads an image file with OpenCV's `IMREAD_GRAYSCALE` flag and converts the resulting `uint8` array (values 0–255) to `float32` scaled to `[0, 1]` by dividing by `255.0`.
+
+```python
+def read_greyscale(path: str) -> np.ndarray:
+    """
+    Read an image as greyscale and return float32 values scaled to [0,1]
+    """
+    image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise FileNotFoundError(f"Image not found: {path}")
+    image = image.astype(np.float32) / 255.0
+
+    return image
+```
+
+Scaling to `[0, 1]` keeps gradient magnitudes consistent across images and ensures that thresholding functions — which operate on normalised ranges — behave the same way regardless of the original image exposure.
+
+## Removing noise
+
+`remove_noise` in `utils/image_utils.py` applies either Gaussian or Median blur to the normalised image. It also handles a constraint of OpenCV's blur functions: the kernel size (`ksize`) must be odd. If an even value is supplied it is incremented by 1 before being passed to OpenCV.
+
+```python
+def remove_noise(image: np.ndarray, method: str, ksize: int, sigma: float = 1.4) -> np.ndarray:
+    """
+    Removes noise from the image's greyscale representation using OpenCV and returns a numpy array
+    representing the denoised image
+    - handles the normalisation for ksize since OpenCV expects it to be odd
+    - handles converting the image to uint8 because that is what OpenCV expects for the image type in medianBlur
+    """
+    # normalise ksize to being odd because OpenCV expects that for the GaussianBlur function
+    ksize = ksize + 1 if ksize % 2 == 0 else ksize
+
+    match (method):
+        case "gaussian":            
+            return cv2.GaussianBlur(image, (ksize, ksize), sigmaX=sigma)
+        case "median":
+            # convert image representation to uint8 for medianBlur and then convert back before returning
+            image_uint8 = ((image * 255).clip(0, 255)).astype(np.uint8)
+            median_blur = cv2.medianBlur(image_uint8, ksize)
+            return (median_blur.astype(np.float32) / 255.0)
+        case _:
+            raise ValueError("Invalid method")
+```
+
+<Note>
+`cv2.medianBlur` requires a `uint8` input. The function converts the `float32` image to `uint8` before blurring and converts back to `float32` on return, so the output is always in the same `[0, 1]` range regardless of which method is used.
+</Note>
+
+## Gaussian vs. Median blur
+
+<Tabs>
+  <Tab title="Gaussian blur">
+    Gaussian blur computes a weighted average of each pixel's neighbourhood using a Gaussian kernel. Pixels closer to the centre contribute more than those at the edges, which smooths random (Gaussian) noise while preserving gradual intensity transitions.
+
+    Because the smoothing is continuous and symmetric, gradient-based detectors applied after Gaussian blur produce relatively clean magnitude maps with well-defined edge responses. This makes Gaussian blur a natural fit for Sobel, Prewitt, Laplacian, and Canny.
+
+    ```python
+    # ksize=5, sigma=1.4 — as used across the dataset in run_assignment.py
+    "gaussian": remove_noise(raw, method="gaussian", ksize=5, sigma=1.4)
+    ```
+
+    The `sigmaX=1.4` default follows a common practical choice for cell imagery where structures are a few pixels wide. A larger sigma smooths more aggressively but risks blurring real edges.
+  </Tab>
+  <Tab title="Median blur">
+    Median blur replaces each pixel with the median value in its neighbourhood. Because the median is not influenced by extreme outliers, it is highly effective at removing impulse (salt-and-pepper) noise — isolated bright or dark pixels that appear randomly throughout the image.
+
+    Unlike Gaussian blur, Median blur is non-linear and does not produce weighted averages, which means it can remove speckle noise without the same degree of edge smearing. The trade-off is that it can alter fine details and does not suppress Gaussian noise as smoothly.
+
+    ```python
+    # ksize=5 — as used across the dataset in run_assignment.py
+    "median": remove_noise(raw, method="median", ksize=5)
+    ```
+  </Tab>
+</Tabs>
+
+<Info>
+Both methods are applied to every image in the dataset, and every edge detector is run on both the Gaussian-denoised and Median-denoised versions. This allows a direct comparison of how the choice of noise reduction affects each detector's edge output and evaluation metrics.
+</Info>
+
+## How preprocessing is called in practice
+
+In `task_runners/run_assignment.py`, the full preprocessing pipeline reads each cell image and its corresponding ground truth, then produces both denoised variants in a single dictionary:
+
+```python
+raw = read_greyscale(image_path)
+ground_truth = read_greyscale(matching_ground_truth[0])
+
+dataset_records.append({
+    "filename": filename,
+    "raw": raw,
+    "gaussian": remove_noise(raw, method="gaussian", ksize=5, sigma=1.4),
+    "median": remove_noise(raw, method="median", ksize=5),
+    "ground_truth": ground_truth,
+    "ground_truth_name": os.path.splitext(os.path.basename(matching_ground_truth[0]))[0],
+})
+```
+
+The `raw`, `gaussian`, and `median` arrays are then passed individually to each task runner. Edge detectors receive the denoised image — never the raw input directly.
+
+<Tip>
+The `ksize` normalisation (incrementing by 1 if even) means passing `ksize=4` and `ksize=5` both result in a 5×5 kernel. Always use an explicit odd value to avoid unexpected behaviour.
+</Tip>
+
+## Kernel size reference
+
+| `ksize` passed | Effective kernel | Notes |
+|---|---|---|
+| 3 | 3×3 | Minimal smoothing |
+| 4 | 5×5 | Incremented to nearest odd |
+| 5 | 5×5 | Used across the assignment dataset |
+| 6 | 7×7 | Incremented to nearest odd |
+| 7 | 7×7 | Stronger smoothing |

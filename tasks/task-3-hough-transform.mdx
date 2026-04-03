@@ -1,0 +1,398 @@
+---
+title: "Task 3: Hough Transform line detection"
+description: "Detect straight lines in UoBDImage.jpg using a Canny + Hough pipeline with two-stage parameter sweep."
+---
+
+## Overview
+
+Task 3 extends the Canny pipeline from Task 2 by adding a **Hough Transform** stage to detect straight lines in `UoBDImage.jpg`. Because this image has no ground-truth edge labels, quantitative evaluation (precision / recall / F1) is not possible — the task is **qualitative only**, and parameter selection is driven by maximising the accumulator signal strength relative to the number of detected lines.
+
+The entry point is:
+
+```python
+run_task_3(
+    dir: str,
+    uobd_processed: Dict[str, str | np.ndarray],
+    show_plt: bool,
+    thresholds: List[int],
+    low_ratios: List[float]
+)
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `dir` | Root output path (e.g. `artifacts/task_3`) |
+| `uobd_processed` | Pre-processed UoBDImage record from `run_assignment` |
+| `show_plt` | Show matplotlib figures interactively at runtime |
+| `thresholds` | Canny high-threshold percentile values for the sweep |
+| `low_ratios` | Canny low-ratio values for the sweep |
+
+<Note>
+  A single image is used in Task 3. The three-image loop from Tasks 1 and 2 is replaced by a `for denoise_method in ["Gaussian", "Median"]` loop over the two noise-reduction variants of that single image.
+</Note>
+
+---
+
+## Baseline parameters
+
+The task opens by defining all baseline values in one place:
+
+```python
+# task_runners/run_task_3.py  (lines 73–79)
+baseline_threshold           = 90
+baseline_low_ratio           = 0.6
+baseline_theta_step          = 1.0
+baseline_rho_step            = 1.0
+baseline_vote_threshold_ratio = 0.5
+baseline_nms_window          = 9
+baseline_max_lines           = 20
+```
+
+These match the Canny defaults from Task 2 and add Hough-specific parameters described below.
+
+---
+
+## Hough parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `theta_step` | `1.0` | Angular resolution of the parameter space in degrees. Smaller values increase precision but also increase computation and memory. |
+| `rho_step` | `1.0` | Radial resolution in pixels. Controls the granularity of the rho axis. |
+| `vote_threshold_ratio` | `0.5` | Fraction of the strongest accumulator peak used as the vote threshold. A cell must receive at least `ceil(vote_threshold_ratio × max_vote)` votes to be considered a line candidate. |
+| `nms_window` | `9` | Side length (in accumulator cells) of the NMS filter window. Ensures that only the local maximum within each window is retained, suppressing duplicate nearby detections. Always forced odd. |
+| `max_lines` | `20` | Maximum number of lines to return after sorting by vote count. |
+
+---
+
+## The `_run_hough()` helper
+
+All Canny + Hough executions — baseline, sweep, and tuned — go through the `_run_hough()` helper, which encapsulates the full pipeline in a single call:
+
+```python
+# task_runners/run_task_3.py  (lines 19–56)
+def _run_hough(
+    image: np.ndarray, raw: np.ndarray, threshold: int, low_ratio: float,
+    theta_step: float, rho_step: float, vote_threshold_ratio: float,
+    nms_window: int, max_lines: int
+) -> Dict[str, np.ndarray | int | float]:
+
+    # run canny to produce an edge map for hough
+    canny_mag, canny_edges, high_threshold, low_threshold = canny(
+        image,
+        threshold=threshold,
+        low_ratio=low_ratio,
+        return_thresholds=True
+    )
+
+    # run hough to produce an accumulator and overlay from the canny edge map
+    accumulator, rhos, thetas, lines = hough(
+        canny_edges,
+        theta_step=theta_step,
+        rho_step=rho_step,
+        vote_threshold_ratio=vote_threshold_ratio,
+        nms_window=nms_window,
+        max_lines=max_lines
+    )
+    accumulator_vis = minmax_normalisation(accumulator.astype(np.float32))
+    overlay = hough_lines(raw, lines)
+
+    return {
+        "canny_mag": canny_mag,
+        "canny_edges": canny_edges,
+        "high_threshold": high_threshold,
+        "low_threshold": low_threshold,
+        "accumulator": accumulator,
+        "accumulator_vis": accumulator_vis,
+        "rhos": rhos,
+        "thetas": thetas,
+        "lines": lines,
+        "overlay": overlay,
+    }
+```
+
+`hough_lines()` converts the detected `(rho, theta)` peaks back into image-space line segments and draws them in red over the greyscale raw image, returning an RGB `uint8` overlay.
+
+---
+
+## Hough Transform internals
+
+The `hough()` function in `edge_detectors/hough.py` follows the standard polar-coordinate accumulator approach:
+
+<Steps>
+  <Step title="Define the parameter space">
+    The diagonal of the image sets the maximum possible rho value. Rho is sampled from `-diagonal` to `+diagonal`, and theta from `-90°` to `+89°`:
+
+    ```python
+    # edge_detectors/hough.py  (lines 69–76)
+    diagonal = int(np.ceil(np.hypot(height, width)))
+    rhos     = np.arange(-diagonal, diagonal + rho_step, rho_step, dtype=np.float32)
+    thetas_deg = np.arange(-90.0, 90.0, theta_step, dtype=np.float32)
+    thetas   = np.deg2rad(thetas_deg)
+    ```
+  </Step>
+
+  <Step title="Accumulate votes">
+    For every edge pixel `(y, x)`, rho is computed across all sampled theta values and the corresponding accumulator cell is incremented:
+
+    ```python
+    # edge_detectors/hough.py  (lines 87–94)
+    y_coords, x_coords = np.nonzero(edge_map)
+
+    for y, x in zip(y_coords, x_coords):
+        rho_values  = x * cos_t + y * sin_t
+        rho_indices = np.round((rho_values + diagonal) / rho_step).astype(np.int32)
+        rho_indices = np.clip(rho_indices, 0, len(rhos) - 1)
+        accumulator[rho_indices, np.arange(len(thetas))] += 1
+    ```
+  </Step>
+
+  <Step title="Threshold and NMS in Hough space">
+    A vote threshold is derived adaptively from the strongest peak, then `ndimage.maximum_filter` suppresses non-local-maxima within the NMS window:
+
+    ```python
+    # edge_detectors/hough.py  (lines 98–113)
+    max_vote  = int(accumulator.max()) if accumulator.size > 0 else 0
+    min_votes = max(1, int(np.ceil(vote_threshold_ratio * max_vote)))
+
+    nms_window = nms_window + 1 if nms_window % 2 == 0 else nms_window
+
+    local_max = accumulator == ndimage.maximum_filter(
+        accumulator,
+        size=(nms_window, nms_window),
+        mode="constant",
+        cval=0
+    )
+    peak_mask    = local_max & (accumulator >= min_votes)
+    peak_indices = np.argwhere(peak_mask)
+    ```
+  </Step>
+
+  <Step title="Extract and sort lines">
+    Retained peaks are converted to `(rho, theta, theta_deg, votes)` dicts, sorted by vote count descending, and trimmed to `max_lines`:
+
+    ```python
+    # edge_detectors/hough.py  (lines 116–127)
+    lines = []
+    for rho_index, theta_index in peak_indices:
+        lines.append({
+            "rho":       float(rhos[rho_index]),
+            "theta":     float(thetas[theta_index]),
+            "theta_deg": float(thetas_deg[theta_index]),
+            "votes":     int(accumulator[rho_index, theta_index]),
+        })
+
+    lines.sort(key=lambda row: row["votes"], reverse=True)
+    lines = lines[:max_lines]
+    ```
+  </Step>
+</Steps>
+
+<Info>
+  The accumulator is stored as a `uint64` array. For visualisation, it is min-max normalised (`accumulator_vis`) using `minmax_normalisation()` before saving, which maps the full vote range to `[0, 1]`. This makes peak structure visible even when a few very high-vote cells dominate the rest.
+</Info>
+
+---
+
+## Two-stage parameter sweep
+
+Because there are no ground-truth labels, a standard F1-driven sweep is not applicable. Instead, the sweep uses the ratio `max_accumulator_vote / num_detected_lines` as a quality proxy: a high peak vote relative to the number of lines suggests strong, coherent line evidence with low fragmentation. Fewer detected lines is used as a tie-breaker.
+
+<Steps>
+  <Step title="Stage 1: Sweep Canny parameters (Hough fixed at baseline)">
+    All `threshold × low_ratio` combinations are tested with Hough held at baseline values. For each combination, `_run_hough()` is called and the result is recorded:
+
+    ```python
+    # task_runners/run_task_3.py  (lines 152–184)
+    for threshold in thresholds:
+        for low_ratio in low_ratios:
+            sweep_result = _run_hough(
+                processed_image, greyscale_image,
+                threshold, low_ratio,
+                baseline_theta_step, baseline_rho_step,
+                baseline_vote_threshold_ratio, baseline_nms_window,
+                baseline_max_lines
+            )
+            sweep_rows.append({
+                "stage": "canny_sweep",
+                "high_threshold_percentile": threshold,
+                "high_threshold_magnitude":  sweep_result["high_threshold"],
+                "low_ratio":                 low_ratio,
+                "low_threshold_magnitude":   sweep_result["low_threshold"],
+                "theta_step":                baseline_theta_step,
+                "rho_step":                  baseline_rho_step,
+                "vote_threshold_ratio":      baseline_vote_threshold_ratio,
+                "nms_window":                baseline_nms_window,
+                "max_lines":                 baseline_max_lines,
+                "num_detected_lines":        len(sweep_result["lines"]),
+                "max_accumulator_vote":      int(sweep_result["accumulator"].max()) if sweep_result["accumulator"].size > 0 else 0,
+            })
+    ```
+
+    The best Canny pair is selected by:
+
+    ```python
+    best_canny_row = sorted(
+        [row for row in sweep_rows if row["stage"] == "canny_sweep"],
+        key=lambda row: (-(row["max_accumulator_vote"] / max(1, row["num_detected_lines"])), row["num_detected_lines"])
+    )[0]
+    ```
+  </Step>
+
+  <Step title="Stage 2: Sweep Hough parameters (best Canny fixed)">
+    With the best Canny pair locked in, Hough parameters are swept over:
+
+    ```python
+    # task_runners/run_task_3.py  (lines 82–85)
+    THETA_STEPS           = [1.0, 2.0]
+    RHO_STEPS             = [1.0, 2.0]
+    VOTE_THRESHOLD_RATIOS = [0.4, 0.5, 0.6]
+    NMS_WINDOWS           = [9, 11, 13]
+    ```
+
+    The same quality metric selects the best Hough configuration:
+
+    ```python
+    best_hough_row = sorted(
+        [row for row in sweep_rows if row["stage"] == "hough_sweep"],
+        key=lambda row: (-(row["max_accumulator_vote"] / max(1, row["num_detected_lines"])), row["num_detected_lines"])
+    )[0]
+    ```
+  </Step>
+
+  <Step title="Persist sweep results">
+    All sweep rows (both stages, labelled by the `stage` column) are saved to a single CSV per noise method under `artifacts/task_3/parameter_sweep/raw_results/`. A combined plot showing `max_accumulator_vote` and `num_detected_lines` vs. parameter combinations is saved to `artifacts/task_3/parameter_sweep/`.
+  </Step>
+</Steps>
+
+---
+
+## Task pipeline
+
+<Steps>
+  <Step title="Baseline run">
+    `_run_hough()` is called with all baseline values for both noise methods:
+
+    ```python
+    result = _run_hough(
+        processed_image, greyscale_image,
+        baseline_threshold, baseline_low_ratio,
+        baseline_theta_step, baseline_rho_step,
+        baseline_vote_threshold_ratio, baseline_nms_window,
+        baseline_max_lines
+    )
+    ```
+
+    Four artifacts are stored per noise method:
+    - Canny magnitude image
+    - Canny edge map
+    - Hough accumulator (with axis labels for rho and theta)
+    - Hough lines overlay (RGB image with detected lines drawn in red)
+  </Step>
+
+  <Step title="Parameter sweep">
+    The two-stage sweep described above runs for both Gaussian and Median noise methods independently. Each produces its own best parameter set stored in `best_parameters[noise_key]`.
+  </Step>
+
+  <Step title="Tuned run">
+    `_run_hough()` is called again with the selected tuned parameters:
+
+    ```python
+    tuned_result = _run_hough(
+        processed_image, greyscale_image,
+        best_parameters[noise_key]["threshold"],
+        best_parameters[noise_key]["low_ratio"],
+        best_parameters[noise_key]["theta_step"],
+        best_parameters[noise_key]["rho_step"],
+        best_parameters[noise_key]["vote_threshold_ratio"],
+        best_parameters[noise_key]["nms_window"],
+        best_parameters[noise_key]["max_lines"]
+    )
+    ```
+
+    The same four artifact types are stored under `artifacts/task_3/tuned/gaussian/` and `.../median/`.
+  </Step>
+
+  <Step title="Evaluation tables and comparison plots">
+    Baseline and tuned evaluation tables are printed using `tabulate` and saved as `.txt` files. Each table rows report: `Noise Reduction | Edge Detection | High Threshold | High Threshold (Magnitude) | Low Ratio | Low Threshold (Magnitude) | Theta Step | Rho Step | Vote Ratio | NMS Window | Detected Lines | Max Vote`.
+
+    3×3 comparison figures are generated for both baseline and tuned runs:
+    - Row 0: Original greyscale / Gaussian-denoised / Median-denoised
+    - Row 1: Canny edge map (Gaussian / Median)
+    - Row 2: Hough lines overlay (Gaussian / Median)
+  </Step>
+</Steps>
+
+---
+
+## Artifact directory structure
+
+<Accordion title="artifacts/task_3/ layout">
+```
+artifacts/task_3/
+├── baseline/
+│   ├── gaussian/
+│   │   ├── <filename>_canny_mag_gaussian.png
+│   │   ├── <filename>_canny_edges_gaussian.png
+│   │   ├── <filename>_hough_accumulator_gaussian.png
+│   │   └── <filename>_hough_lines_overlay_gaussian.png
+│   ├── median/
+│   │   └── (same files, _median suffix)
+│   └── baseline_findings/
+│       ├── <filename>_evaluation.txt
+│       └── <filename>_comparison.png
+├── parameter_sweep/
+│   ├── <filename>_gaussian_parameter_sweep.png
+│   ├── <filename>_median_parameter_sweep.png
+│   └── raw_results/
+│       ├── <filename>_gaussian_parameter_sweep.csv
+│       └── <filename>_median_parameter_sweep.csv
+└── tuned/
+    ├── gaussian/
+    │   ├── <filename>_canny_mag_gaussian.png
+    │   ├── <filename>_canny_edges_gaussian.png
+    │   ├── <filename>_tuned_hough_accumulator_gaussian.png
+    │   └── <filename>_tuned_hough_lines_overlay_gaussian.png
+    ├── median/
+    │   └── (same files, _median suffix)
+    └── tuned_findings/
+        ├── <filename>_tuned_evaluation.txt
+        └── <filename>_comparison.png
+```
+</Accordion>
+
+---
+
+## Accumulator visualisation
+
+The raw accumulator is a 2D array of vote counts shaped `(len(rhos), len(thetas))`. Its values can span several orders of magnitude when one or a few dominant lines collect far more votes than the rest. The accumulator is stored via `store_accumulator()` which adds rho/theta axis annotations.
+
+<Tip>
+  For visual inspection, `accumulator_vis = minmax_normalisation(accumulator.astype(np.float32))` is computed in `_run_hough()`. This maps the full dynamic range to `[0, 1]`, making the peak structure of the Hough space clearly visible in the saved PNG even when a handful of cells dominate the vote distribution.
+</Tip>
+
+---
+
+## Qualitative vs. quantitative evaluation
+
+<Warning>
+  Task 3 has no ground-truth edge map for `UoBDImage.jpg`. `evaluate_prediction()` is **not called** in `run_task_3`. Instead, the quality of line detection is judged by:
+
+  1. **Visual inspection** of the Hough lines overlay
+  2. **`max_accumulator_vote`** — stronger, more coherent lines produce higher peak votes
+  3. **`num_detected_lines`** — the number of lines found after thresholding and NMS
+
+  The sweep selection criterion `-(max_accumulator_vote / num_detected_lines)` rewards configurations that produce high-confidence, non-fragmented line detections.
+</Warning>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Task 1: Gradient detectors" href="/tasks/task-1-gradient-detectors">
+    Sobel, Prewitt, and Laplacian with single-threshold sweep on the HEp-2 dataset.
+  </Card>
+  <Card title="Task 2: Canny" href="/tasks/task-2-canny">
+    Canny edge detection with dual-parameter sweep — the same detector used as the first stage of the Hough pipeline.
+  </Card>
+</CardGroup>
